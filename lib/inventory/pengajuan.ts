@@ -191,6 +191,55 @@ export async function tolakPengajuan(
   return { ok: true, batchId: input.batchId, sku: input.sku }
 }
 
+export async function putuskanPengajuanBatch(
+  admin: SupabaseClient,
+  input: { batchId: string; keputusan: { sku: string; aksi: 'setuju' | 'tolak'; alasan?: string }[]; oleh: string },
+): Promise<
+  | { ok: true; batchId: string; hasil: { sku: string; status: string }[] }
+  | { ok: false; error: string; status: number }
+> {
+  const fail = (error: string, status = 400) => ({ ok: false as const, error, status })
+  if (!input.keputusan.length) return fail('Tentukan keputusan minimal satu barang')
+
+  const map = new Map<string, { aksi: 'setuju' | 'tolak'; alasan: string }>()
+  for (const it of input.keputusan) {
+    const sku = String(it?.sku ?? '').trim()
+    if (!sku) return fail('SKU wajib diisi')
+    const aksi = it?.aksi === 'setuju' ? 'setuju' : it?.aksi === 'tolak' ? 'tolak' : null
+    if (!aksi) return fail('Keputusan tidak valid: ' + sku)
+    const alasan = String(it?.alasan ?? '').trim()
+    if (aksi === 'tolak' && !alasan) return fail('Alasan penolakan wajib diisi: ' + sku)
+    if (aksi === 'tolak' && alasan.length > 500) return fail('Alasan penolakan maksimal 500 karakter')
+    map.set(sku, { aksi, alasan })
+  }
+
+  const { data: rows, error: readError } = await admin
+    .from('pengajuan')
+    .select('sku,status')
+    .eq('batch_id', input.batchId)
+    .in('sku', [...map.keys()])
+  if (readError) return fail(readError.message, 500)
+
+  const statusBySku = new Map(((rows ?? []) as { sku: string; status: string }[]).map((r) => [r.sku, r.status]))
+  for (const sku of map.keys()) {
+    const status = statusBySku.get(sku)
+    if (!status) return fail('Pengajuan tidak ditemukan: ' + sku, 404)
+    if (status !== 'DIAJUKAN') return fail('Pengajuan ' + sku + ' sudah diputuskan')
+  }
+
+  const hasil: { sku: string; status: string }[] = []
+  for (const [sku, k] of map) {
+    const r =
+      k.aksi === 'setuju'
+        ? await setujuiPengajuan(admin, { batchId: input.batchId, sku })
+        : await tolakPengajuan(admin, { batchId: input.batchId, sku, alasan: k.alasan, oleh: input.oleh })
+    if (!r.ok) return fail(r.error, r.status)
+    hasil.push({ sku, status: k.aksi === 'setuju' ? 'DISETUJUI' : 'DITOLAK' })
+  }
+
+  return { ok: true, batchId: input.batchId, hasil }
+}
+
 export async function terimaPengajuan(
   admin: SupabaseClient,
   input: { batchId: string; sku: string; idLokasi: string },

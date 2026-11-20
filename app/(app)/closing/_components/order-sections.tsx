@@ -1,11 +1,15 @@
 'use client'
 
 import { useEffect, useMemo, useState } from 'react'
+import { Dialog } from '@base-ui/react/dialog'
+import { Check, ChevronDown, Minus, Plus, Trash2, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { fmtNum, fmtRp } from '@/lib/utils/format'
+import type { HppKomposisiRow, HppPaket } from '@/lib/hpp-types'
+import { normKategori } from '@/lib/hpp-types'
 
 export type PaketOpt = {
   id: string
@@ -26,10 +30,11 @@ export type OlahanOpt = {
 }
 
 // Barang keluar per paket (dari menu Resep + stok lokasi). stock null = lokasi tak diketahui.
+// basis: PORSI = porsi x qty pesanan, ANAK = jumlah anak, PAKET = qty pesanan.
 export type BomRow = {
   sku: string
   nama: string
-  perPaket: number
+  basis: 'PORSI' | 'ANAK' | 'PAKET'
   satuan: string | null
   stock: number | null
 }
@@ -37,6 +42,15 @@ export type BomRow = {
 export type BomPaket = {
   id_paket: string
   rows: BomRow[]
+}
+
+// Baris komposisi HPP untuk mode custom (harga jual + HPP satuan per komponen).
+export type HppBarisCustom = {
+  hpp_components_id: string
+  nama_komponen: string
+  qty: number
+  hpp_satuan: number
+  harga_satuan: number
 }
 
 export type InventoryHit = {
@@ -64,11 +78,49 @@ export type SummaryLine = {
   satuan?: string
 }
 
+// Rute B: satu grup alternatif yang bisa dipilih saat order (HEWAN-* / NGEMIX).
+export type GrupPilihan = {
+  grup: string
+  judul: string
+  opsional: { id: string; label: string }[]
+}
+
+// Custom: satu baris komponen terpilih (harga = harga jual satuan hasil hitung server).
+export type CustomLine = {
+  id: string
+  nama: string
+  qty: number
+  harga: number
+  ok: boolean
+  error?: string
+}
+
+export type CustomSection = {
+  aktif: boolean
+  porsi: number
+  lines: CustomLine[]
+  semua: { id: string; nama: string; kategori: string }[]
+  hitung: (id: string, porsi: number) => { ok: boolean; harga: number; error?: string }
+  onSimpan: (lines: { hpp_components_id: string; qty: number }[], porsi: number) => void
+  onReset: () => void
+}
+
+// Label opsi pilihan dari nama komponen: "Hewan Betina C" → "Betina",
+// "Nasi Box - Ngemix Ayam" → "Ayam". Fallback = nama penuh.
+export function labelKomponenPilihan(nama: string, grup: string): string {
+  if (grup === 'NGEMIX') {
+    const m = nama.match(/Ngemix\s+(\S+)/i)
+    if (m) return m[1]
+  }
+  const m = nama.match(/^Hewan\s+(\S+)/)
+  return m ? m[1] : nama
+}
+
 export const GOLD_BTN =
-  'rounded-full bg-[#e8b10c] font-bold text-[#4a0f30] hover:bg-[#f5c234] focus-visible:ring-[#e8b10c]'
+  'rounded-full bg-emas font-bold text-maroon hover:bg-emas-hover focus-visible:ring-emas'
 
 export const RADIO_CARD =
-  'cursor-pointer rounded-xl border px-4 py-2.5 text-[15px] has-checked:border-[#e8b10c] has-checked:bg-[#e8b10c]/10'
+  'cursor-pointer rounded-xl border px-4 py-2.5 text-[15px] has-checked:border-emas has-checked:bg-emas/10'
 
 const ANAK_LABEL: Record<string, string> = {
   'laki-laki': 'Anak laki-laki',
@@ -117,31 +169,113 @@ function VariantCard({
   p,
   value,
   onChange,
+  onCustom,
   sembunyiPoros,
+  porsiCustom,
+  hargaCustom,
 }: {
   p: PaketOpt
   value: string
   onChange: (id: string) => void
+  onCustom: (id: string) => void
   sembunyiPoros: 'anak' | 'jenis' | null
+  porsiCustom?: number | null
+  hargaCustom?: number | null
 }) {
   const detail: string[] = []
   if (sembunyiPoros !== 'anak' && p.anak) detail.push(labelAnak(p.anak))
   if (sembunyiPoros !== 'jenis' && p.jenis) detail.push(labelJenis(p.jenis))
   if (p.tipe) detail.push(`Tipe ${p.tipe}`)
-  if (p.porsi) detail.push(`${p.porsi} porsi`)
+  const porsiTampil = porsiCustom != null && value === p.id ? porsiCustom : p.porsi
+  if (porsiTampil) detail.push(`${porsiTampil} porsi`)
+  const label = detail.join(' · ') || p.nama_paket
+  const customAktif = hargaCustom != null && value === p.id
+  const hargaTampil = customAktif ? hargaCustom : Number(p.harga)
   return (
-    <label key={p.id} className={`${RADIO_CARD} has-focus-visible:ring-2 has-focus-visible:ring-[#e8b10c]`}>
+    <div
+      key={p.id}
+      className={`${RADIO_CARD} has-focus-visible:ring-2 has-focus-visible:ring-emas flex items-center justify-between gap-2`}
+    >
+      <label className="flex min-w-0 flex-1 cursor-pointer items-start gap-2.5">
+        <input
+          type="radio"
+          name="paket"
+          value={p.id}
+          checked={value === p.id}
+          onChange={() => onChange(p.id)}
+          className="mt-0.5 size-4 shrink-0 accent-brand"
+        />
+        <span className="min-w-0">
+          <span className="block text-[15px] leading-snug font-medium">{label}</span>
+          <span className="mt-0.5 block text-sm font-semibold text-brand tabular-nums">
+            {fmtRp(hargaTampil)}
+            {customAktif && <span className="ml-1 text-xs font-normal text-muted-foreground">custom</span>}
+          </span>
+        </span>
+      </label>
+      <Button
+        type="button"
+        variant="ghost"
+        size="sm"
+        className="shrink-0 text-xs font-medium text-muted-foreground hover:text-maroon"
+        onClick={(e) => {
+          e.preventDefault()
+          e.stopPropagation()
+          onCustom(p.id)
+        }}
+        aria-label={`Custom paket ${label}`}
+      >
+        Custom
+      </Button>
+    </div>
+  )
+}
+
+function QtyStepper({
+  value,
+  onChange,
+  min = 1,
+  size = 'md',
+  label,
+}: {
+  value: number
+  onChange: (n: number) => void
+  min?: number
+  size?: 'sm' | 'md'
+  label: string
+}) {
+  const btn = size === 'sm' ? 'size-8' : 'size-9'
+  const inp = size === 'sm' ? 'h-8 w-11' : 'h-9 w-14'
+  return (
+    <div className="flex items-center overflow-hidden rounded-lg border border-input bg-background focus-within:ring-2 focus-within:ring-emas">
+      <button
+        type="button"
+        onClick={() => onChange(value - 1)}
+        disabled={value <= min}
+        aria-label={`Kurangi ${label}`}
+        className={`${btn} inline-flex shrink-0 items-center justify-center text-muted-foreground hover:bg-muted focus-visible:bg-muted focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-40`}
+      >
+        <Minus className="size-3.5" />
+      </button>
       <input
-        type="radio"
-        name="paket"
-        value={p.id}
-        checked={value === p.id}
-        onChange={() => onChange(p.id)}
-        className="mr-2 accent-[#c2185b]"
+        type="number"
+        inputMode="numeric"
+        min={min}
+        step={1}
+        value={value}
+        onChange={(e) => onChange(Number(e.target.value))}
+        aria-label={label}
+        className={`${inp} border-x border-input bg-transparent text-center text-sm font-semibold tabular-nums outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none`}
       />
-      <span className="font-medium">{detail.join(' · ') || p.nama_paket}</span>
-      <span className="block font-medium text-[#c2185b] tabular-nums">{fmtRp(Number(p.harga))}</span>
-    </label>
+      <button
+        type="button"
+        onClick={() => onChange(value + 1)}
+        aria-label={`Tambah ${label}`}
+        className={`${btn} inline-flex shrink-0 items-center justify-center text-muted-foreground hover:bg-muted focus-visible:bg-muted focus-visible:outline-none`}
+      >
+        <Plus className="size-3.5" />
+      </button>
+    </div>
   )
 }
 
@@ -152,6 +286,13 @@ export function PaketSection({
   resep,
   qty,
   onQty,
+  hpp,
+  hppSemua,
+  hppCustom,
+  grupPilihan,
+  pilihan,
+  onPilihan,
+  custom,
   error,
 }: {
   utama: PaketOpt[]
@@ -160,6 +301,13 @@ export function PaketSection({
   resep?: BomPaket[]
   qty: number
   onQty: (n: number) => void
+  hpp?: HppKomposisiRow[]
+  hppSemua?: HppPaket[]
+  hppCustom?: HppBarisCustom[]
+  grupPilihan?: GrupPilihan[]
+  pilihan?: Record<string, string>
+  onPilihan?: (grup: string, id: string) => void
+  custom?: CustomSection
   error?: string | null
 }) {
   const groups = useMemo(() => {
@@ -174,7 +322,101 @@ export function PaketSection({
       return { nama, items, min: Math.min(...harga), max: Math.max(...harga), selected: items.some((i) => i.id === value) }
     })
   }, [utama, value])
+  const selectedPaket = utama.find((p) => p.id === value)
+  const labelDasar = selectedPaket
+    ? [selectedPaket.nama_paket, selectedPaket.tipe && `Tipe ${selectedPaket.tipe}`, selectedPaket.anak, selectedPaket.jenis]
+        .filter(Boolean)
+        .join(' · ')
+    : ''
+  const selectedLabel = selectedPaket
+    ? [selectedPaket.nama_paket, selectedPaket.tipe && `Tipe ${selectedPaket.tipe}`, selectedPaket.anak, selectedPaket.jenis, selectedPaket.porsi ? `${selectedPaket.porsi} porsi` : null]
+        .filter(Boolean)
+        .join(' · ')
+    : ''
+  const labelPaket = custom?.aktif ? labelDasar : selectedLabel
   const [terbuka, setTerbuka] = useState<Set<string>>(new Set())
+  const [customOpen, setCustomOpen] = useState(false)
+  const [draftPorsi, setDraftPorsi] = useState(1)
+  const [draftPaketId, setDraftPaketId] = useState('')
+  const [draftRows, setDraftRows] = useState<{ id: string; qty: number }[]>([])
+  const [pilihBaru, setPilihBaru] = useState('')
+
+  function bukaCustom(targetId?: string) {
+    if (targetId && targetId !== value) onChange(targetId)
+    const idAsal = targetId ?? value
+    const paketAsal = utama.find((p) => p.id === idAsal)
+    setDraftPaketId(idAsal)
+    if (custom?.aktif && idAsal === value) {
+      setDraftRows(custom.lines.map((l) => ({ id: l.id, qty: l.qty })))
+      setDraftPorsi(Math.max(1, custom.porsi ?? 1))
+    } else {
+      const rows = hppSemua?.find((h) => h.id_paket === idAsal)?.rows ?? []
+      setDraftRows(rows.map((r) => ({ id: r.hpp_components_id, qty: r.qty })))
+      setDraftPorsi(Math.max(1, paketAsal?.porsi ?? 1))
+    }
+    setPilihBaru('')
+    setCustomOpen(true)
+  }
+
+  function tambahDraft(id: string) {
+    if (!id) return
+    const k = semuaKomponen.find((x) => x.id === id)
+    const qty = normKategori(k?.kategori) === 'NASIBOX' ? porsiDraft : 1
+    setDraftRows((prev) => (prev.some((r) => r.id === id) ? prev : [...prev, { id, qty }]))
+    setPilihBaru('')
+  }
+
+  // Nasi box dihitung per porsi: baris box yang belum diedit ikut porsi baru.
+  function ubahPorsi(n: number) {
+    const next = Math.max(1, Math.floor(Number(n)) || 1)
+    setDraftRows((prev) =>
+      prev.map((r) => {
+        const k = semuaKomponen.find((x) => x.id === r.id)
+        return normKategori(k?.kategori) === 'NASIBOX' && r.qty === draftPorsi ? { ...r, qty: next } : r
+      }),
+    )
+    setDraftPorsi(next)
+  }
+
+  function qtyDraft(id: string, n: number) {
+    const qty = Math.max(1, Math.floor(Number(n)) || 1)
+    setDraftRows((prev) => prev.map((r) => (r.id === id ? { ...r, qty } : r)))
+  }
+
+  function hapusDraft(id: string) {
+    setDraftRows((prev) => prev.filter((r) => r.id !== id))
+  }
+
+  const semuaKomponen = custom?.semua ?? []
+  const porsiDraft = Math.max(1, Math.floor(draftPorsi) || 1)
+  const draftLines = draftRows.map((r) => {
+    const k = semuaKomponen.find((x) => x.id === r.id)
+    const h = custom?.hitung(r.id, porsiDraft) ?? { ok: false, harga: 0, error: 'Harga belum tersedia' }
+    return { id: r.id, nama: k?.nama ?? 'Komponen', qty: r.qty, harga: h.harga, ok: h.ok, error: h.error }
+  })
+  const draftTotal = draftLines.reduce((s, l) => s + l.harga * l.qty, 0)
+  const draftValid = draftLines.length > 0 && draftLines.every((l) => l.ok)
+  const opsiTambah = semuaKomponen.filter((k) => !draftRows.some((r) => r.id === k.id))
+  const kategoriOpsi = [...new Set(opsiTambah.map((k) => k.kategori))]
+  const draftPaket = utama.find((p) => p.id === draftPaketId)
+  const draftHarga = Number(draftPaket?.harga ?? 0)
+  const draftAtribut = draftPaket
+    ? [draftPaket.tipe && `Tipe ${draftPaket.tipe}`, draftPaket.anak, draftPaket.jenis].filter(
+        (a): a is string => Boolean(a),
+      )
+    : []
+  const adaNasiBox = draftRows.some(
+    (r) => normKategori(semuaKomponen.find((k) => k.id === r.id)?.kategori) === 'NASIBOX',
+  )
+  const selisih = draftTotal - draftHarga
+  const customTotal = (custom?.lines ?? []).reduce((s, l) => s + l.harga * l.qty, 0)
+  const customTanpaHewan = (custom?.lines ?? []).length > 0 && !(custom?.lines ?? []).some((l) => {
+    const k = semuaKomponen.find((x) => x.id === l.id)
+    return String(k?.kategori ?? '').toUpperCase().replace(/[^A-Z]/g, '') === 'HEWAN'
+  })
+  const qtyEfektif = Math.max(1, qty || 1)
+  const hargaPaket = custom?.aktif ? customTotal : Number(selectedPaket?.harga ?? 0)
+  const subtotalPaket = hargaPaket * qtyEfektif
 
   function toggle(nama: string) {
     setTerbuka((prev) => {
@@ -187,63 +429,143 @@ export function PaketSection({
 
   return (
     <Card>
-      <CardHeader className="text-lg font-semibold text-[#c2185b]">
-        2. Paket utama <span className="text-[#c2185b]">*</span>
+      <CardHeader className="text-base font-semibold text-maroon">
+        Paket utama <span className="text-brand">*</span>
       </CardHeader>
-      <CardContent className="grid gap-2">
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-muted/30 px-3 py-2">
-          <div>
-            <Label htmlFor="qty" className="text-sm font-medium">
-              Jumlah paket <span className="text-[#c2185b]">*</span>
-            </Label>
-            <p className="text-xs text-muted-foreground">Total porsi dan barang keluar mengikuti jumlah ini.</p>
-          </div>
-          <div className="flex items-center gap-1">
-            <Button
-              type="button"
-              size="icon"
-              variant="outline"
-              className="size-9"
-              aria-label="Kurangi jumlah paket"
-              onClick={() => onQty(Math.max(1, qty - 1))}
-            >
-              −
-            </Button>
-            <Input
-              id="qty"
-              type="number"
-              min={1}
-              value={qty}
-              onChange={(e) => onQty(Math.max(1, Math.floor(Number(e.target.value)) || 1))}
-              className="h-9 w-16 px-1 text-center text-sm tabular-nums"
-            />
-            <Button
-              type="button"
-              size="icon"
-              variant="outline"
-              className="size-9"
-              aria-label="Tambah jumlah paket"
-              onClick={() => onQty(qty + 1)}
-            >
-              +
-            </Button>
+      <CardContent className="grid gap-3">
+        <div className="rounded-xl border bg-muted/20 p-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="min-w-0">
+              <p className="text-xs font-medium tracking-wide text-muted-foreground uppercase">Pilihan saat ini</p>
+              <p className={`mt-0.5 truncate text-[15px] font-medium ${labelPaket ? '' : 'text-muted-foreground'}`}>
+                {labelPaket || 'Belum ada paket dipilih'}
+                {custom?.aktif && labelPaket && (
+                  <span className="ml-1.5 text-xs font-normal text-muted-foreground">custom</span>
+                )}
+              </p>
+              {value ? (
+                <p className="mt-0.5 text-sm text-muted-foreground tabular-nums">
+                  {fmtRp(hargaPaket)} × {fmtNum(qtyEfektif)}
+                  <span className="font-semibold text-brand"> = {fmtRp(subtotalPaket)}</span>
+                </p>
+              ) : null}
+            </div>
+            <div className="flex flex-col items-end gap-1">
+              <Label htmlFor="qty" className="text-xs font-medium text-muted-foreground">
+                Jumlah paket
+              </Label>
+              <div className="flex items-center gap-1.5">
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="size-10 rounded-full text-lg"
+                  aria-label="Kurangi jumlah paket"
+                  onClick={() => onQty(Math.max(1, qty - 1))}
+                >
+                  −
+                </Button>
+                <Input
+                  id="qty"
+                  type="number"
+                  min={1}
+                  value={qty}
+                  onChange={(e) => onQty(Math.max(1, Math.floor(Number(e.target.value)) || 1))}
+                  className="h-10 w-16 px-1 text-center text-[15px] font-medium tabular-nums"
+                />
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="size-10 rounded-full text-lg"
+                  aria-label="Tambah jumlah paket"
+                  onClick={() => onQty(qty + 1)}
+                >
+                  +
+                </Button>
+              </div>
+            </div>
           </div>
         </div>
+        {value && custom?.aktif && (
+          <div className="overflow-hidden rounded-xl border border-emas/50 bg-emas/5">
+            <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
+              <div>
+                <p className="text-sm font-medium">Komposisi custom</p>
+                <p className="text-xs text-muted-foreground tabular-nums">
+                  {custom.porsi} porsi · {custom.lines.length} komponen · {fmtRp(customTotal)} / paket
+                </p>
+              </div>
+              <div className="flex items-center gap-1">
+                <Button type="button" variant="ghost" size="sm" onClick={custom.onReset}>
+                  Reset
+                </Button>
+                <Button type="button" variant="outline" size="sm" onClick={() => bukaCustom()}>
+                  Ubah
+                </Button>
+              </div>
+            </div>
+            <div className="border-t border-emas/30 px-3 py-1.5">
+              <ul className="divide-y divide-emas/20 text-sm">
+                {custom.lines.map((l) => (
+                  <li key={l.id} className="flex flex-wrap items-baseline gap-x-2 py-1">
+                    <span className="font-medium">{l.nama}</span>
+                    <span className="text-muted-foreground tabular-nums">× {fmtNum(l.qty)}</span>
+                    <span className="ml-auto tabular-nums">{fmtRp(l.harga * l.qty)}</span>
+                  </li>
+                ))}
+              </ul>
+              {customTanpaHewan && (
+                <p className="my-1 rounded-md bg-emas/20 px-2 py-1 text-sm text-maroon">
+                  Belum ada komponen hewan di order custom ini.
+                </p>
+              )}
+            </div>
+          </div>
+        )}
         {groups.map((g) => {
           const isOpen = terbuka.has(g.nama) || g.selected
           return (
-            <div key={g.nama} className="rounded-lg border">
+            <div key={g.nama} className={`overflow-hidden rounded-xl border transition-colors ${g.selected ? 'border-emas/60' : ''}`}>
               <button
                 type="button"
                 onClick={() => toggle(g.nama)}
-                className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm"
+                aria-expanded={isOpen}
+                className={`flex w-full items-center gap-2.5 px-3.5 py-3 text-left transition-colors hover:bg-muted/50 ${isOpen ? 'bg-muted/30' : ''}`}
               >
-                <span className="font-medium">{g.nama}</span>
-                <span className="text-muted-foreground">· {g.items.length} varian</span>
-                <span className="ml-auto font-medium text-[#c2185b] tabular-nums">
-                  {g.min === g.max ? fmtRp(g.min) : `${fmtRp(g.min)} – ${fmtRp(g.max)}`}
+                <span
+                  className={`flex size-5 shrink-0 items-center justify-center rounded-full border ${
+                    g.selected ? 'border-emas bg-emas text-maroon' : 'border-input'
+                  }`}
+                >
+                  {g.selected && <Check className="size-3.5" strokeWidth={3} />}
                 </span>
-                <span className="text-muted-foreground">{isOpen ? '▴' : '▾'}</span>
+                <span className="min-w-0 flex-1">
+                  <span className="flex flex-wrap items-baseline gap-x-2">
+                    <span className="text-[15px] font-medium">{g.nama}</span>
+                    <span className="text-xs text-muted-foreground">{g.items.length} varian</span>
+                  </span>
+                  {g.selected && (
+                    <span className="mt-0.5 block truncate text-xs font-medium text-brand">
+                      {selectedLabel}
+                      {custom?.aktif ? ' · Custom' : ''}
+                    </span>
+                  )}
+                </span>
+                <span className="shrink-0 text-sm font-medium text-brand tabular-nums">
+                  {custom?.aktif && g.selected ? (
+                    fmtRp(customTotal)
+                  ) : g.min === g.max ? (
+                    fmtRp(g.min)
+                  ) : (
+                    <>
+                      {fmtRp(g.min)}
+                      <span className="text-muted-foreground"> – </span>
+                      {fmtRp(g.max)}
+                    </>
+                  )}
+                </span>
+                <ChevronDown
+                  className={`size-4 shrink-0 text-muted-foreground transition-transform ${isOpen ? 'rotate-180' : ''}`}
+                />
               </button>
               {isOpen &&
                 (() => {
@@ -252,7 +574,16 @@ export function PaketSection({
                     return (
                       <div className="grid gap-1.5 border-t px-3 py-2 md:grid-cols-2">
                         {urutVarian(g.items).map((p) => (
-                          <VariantCard key={p.id} p={p} value={value} onChange={onChange} sembunyiPoros={null} />
+                          <VariantCard
+                            key={p.id}
+                            p={p}
+                            value={value}
+                            onChange={onChange}
+                            onCustom={(id) => bukaCustom(id)}
+                            sembunyiPoros={null}
+                            porsiCustom={custom?.aktif ? custom.porsi : null}
+                            hargaCustom={custom?.aktif ? customTotal : null}
+                          />
                         ))}
                       </div>
                     )
@@ -264,11 +595,20 @@ export function PaketSection({
                   )
                   const Kolom = ({ judul, items }: { judul: string; items: PaketOpt[] }) => (
                     <div className="grid content-start gap-1.5">
-                      <p className="text-[11px] font-medium tracking-widest text-muted-foreground uppercase">
+                      <p className="text-xs font-medium text-muted-foreground">
                         {judul}
                       </p>
                       {items.map((p) => (
-                        <VariantCard key={p.id} p={p} value={value} onChange={onChange} sembunyiPoros={poros.key} />
+                        <VariantCard
+                          key={p.id}
+                          p={p}
+                          value={value}
+                          onChange={onChange}
+                          onCustom={(id) => bukaCustom(id)}
+                          sembunyiPoros={poros.key}
+                          porsiCustom={custom?.aktif ? custom.porsi : null}
+                          hargaCustom={custom?.aktif ? customTotal : null}
+                        />
                       ))}
                     </div>
                   )
@@ -285,7 +625,16 @@ export function PaketSection({
                       {sisa.length > 0 && (
                         <div className="mt-2 grid gap-1.5 border-t border-dashed pt-2 md:grid-cols-2">
                           {sisa.map((p) => (
-                            <VariantCard key={p.id} p={p} value={value} onChange={onChange} sembunyiPoros={null} />
+                            <VariantCard
+                              key={p.id}
+                              p={p}
+                              value={value}
+                              onChange={onChange}
+                              onCustom={(id) => bukaCustom(id)}
+                              sembunyiPoros={null}
+                              porsiCustom={custom?.aktif ? custom.porsi : null}
+                              hargaCustom={custom?.aktif ? customTotal : null}
+                            />
                           ))}
                         </div>
                       )}
@@ -296,47 +645,341 @@ export function PaketSection({
           )
         })}
         {!groups.length && <p className="text-sm text-muted-foreground">Tidak ada paket aktif</p>}
-        {error && <p className="text-sm text-red-600">{error}</p>}
+        {!custom?.aktif && grupPilihan?.length ? (
+          grupPilihan.map((g) => (
+            <div key={g.grup} className="rounded-lg border bg-muted/30 px-3 py-2">
+              <p className="text-sm font-medium">{g.judul}</p>
+              <div className="mt-1.5 flex flex-wrap gap-2">
+                {g.opsional.map((o) => (
+                  <label key={o.id} className={`${RADIO_CARD} flex items-center`}>
+                    <input
+                      type="radio"
+                      name={`pilihan-${g.grup}`}
+                      checked={(pilihan?.[g.grup] ?? '') === o.id}
+                      onChange={() => onPilihan?.(g.grup, o.id)}
+                      className="mr-2 accent-brand"
+                    />
+                    <span className="text-sm font-medium">{o.label}</span>
+                  </label>
+                ))}
+              </div>
+            </div>
+          ))
+        ) : null}
+        {error && <p className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">{error}</p>}
         {(() => {
-          const bom = (resep ?? []).find((b) => b.id_paket === value)
+          const bom = (resep ?? []).find((b) => b.id_paket === value) ?? (resep ?? []).find((b) => {
+            const bp = utama.find((x) => x.id === b.id_paket)
+            return Boolean(selectedPaket && bp && bp.kategori === selectedPaket.kategori)
+          })
           if (!bom) return null
           const n = Math.max(1, qty || 1)
+          const porsiEfektif = custom?.aktif
+            ? Math.max(1, custom.porsi)
+            : Math.max(1, selectedPaket?.porsi || 1)
+          const baris = bom.rows.map((r) => {
+            const basis = r.basis ?? 'PORSI'
+            const need = basis === 'ANAK' ? null : basis === 'PAKET' ? n : porsiEfektif * n
+            const kurang = need != null && r.stock != null && need > r.stock ? need - r.stock : 0
+            return { ...r, need, kurang }
+          })
+          const jumlahKurang = baris.filter((r) => r.kurang > 0).length
           return (
-            <div className="rounded-lg border bg-muted/40 px-3 py-2">
-              <p className="text-[11px] font-medium tracking-widest text-muted-foreground uppercase">
-                Barang keluar × {fmtNum(n)} paket
-              </p>
-              {bom.rows.length ? (
-                <ul className="mt-1 space-y-0.5 text-[15px]">
-                  {bom.rows.map((r) => {
-                    const need = r.perPaket * n
-                    const kurang = r.stock != null && need > r.stock
-                    return (
-                      <li key={r.sku} className="flex flex-wrap gap-x-2">
-                        <span className="font-medium">{r.nama}</span>
-                        <span className="tabular-nums">
-                          × {fmtNum(need)}{r.satuan ? ` ${r.satuan}` : ''}
+            <div className="rounded-xl border bg-muted/30 px-3 py-2.5">
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <p className="text-xs font-medium text-muted-foreground">
+                  Barang keluar × {fmtNum(n)} paket
+                </p>
+                {jumlahKurang > 0 && (
+                  <p className="text-xs font-semibold text-red-600">{jumlahKurang} item kurang</p>
+                )}
+              </div>
+              {baris.length ? (
+                <ul className="mt-1.5 divide-y divide-border/60 text-sm">
+                  {baris.map((r) => (
+                    <li key={r.sku} className="flex flex-wrap items-baseline gap-x-2 py-1">
+                      <span className="font-medium">{r.nama}</span>
+                      <span className="text-muted-foreground tabular-nums">
+                        {r.need != null ? `× ${fmtNum(r.need)}` : '× jml. anak'}
+                        {r.satuan ? ` ${r.satuan}` : ''}
+                      </span>
+                      <span className="ml-auto text-xs text-muted-foreground tabular-nums">
+                        stok {r.stock == null ? '—' : fmtNum(r.stock)}
+                      </span>
+                      {r.kurang > 0 && (
+                        <span className="rounded bg-red-50 px-1.5 py-0.5 text-xs font-semibold text-red-700">
+                          kurang {fmtNum(r.kurang)}
                         </span>
-                        <span className="text-muted-foreground tabular-nums">
-                          (stok {r.stock == null ? '—' : fmtNum(r.stock)})
-                        </span>
-                        {kurang && (
-                          <span className="font-semibold text-red-600">
-                            kurang {fmtNum(need - (r.stock ?? 0))}
-                          </span>
-                        )}
-                      </li>
-                    )
-                  })}
+                      )}
+                    </li>
+                  ))}
                 </ul>
               ) : (
-                <p className="mt-1 rounded bg-[#e8b10c]/15 px-2 py-1 text-sm text-[#4a0f30]">
+                <p className="mt-1.5 rounded-md bg-emas/15 px-2 py-1 text-sm text-maroon">
                   Paket ini belum punya resep — order akan ditolak.
                 </p>
               )}
             </div>
           )
         })()}
+        {custom?.aktif && (() => {
+          const rows = hppCustom ?? []
+          if (!rows.length) return null
+          const n = Math.max(1, qty || 1)
+          const totalHpp = rows.reduce((s, r) => s + r.qty * r.hpp_satuan, 0) * n
+          const hargaJual = customTotal * n
+          return (
+            <div className="rounded-xl border bg-muted/30 px-3 py-2.5">
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <p className="text-xs font-medium text-muted-foreground">
+                  Komposisi HPP custom × {fmtNum(n)} paket
+                </p>
+                <p className="text-sm font-medium tabular-nums">
+                  HPP {fmtRp(totalHpp)} · Jual {fmtRp(hargaJual)}
+                </p>
+              </div>
+              <ul className="mt-1.5 divide-y divide-border/60 text-sm">
+                {rows.map((r) => (
+                  <li key={r.hpp_components_id} className="flex flex-wrap items-baseline gap-x-2 py-1">
+                    <span className="font-medium">{r.nama_komponen}</span>
+                    <span className="text-muted-foreground tabular-nums">× {fmtNum(r.qty)}</span>
+                    <span className="ml-auto text-xs text-muted-foreground tabular-nums">
+                      jual {fmtRp(r.harga_satuan)}
+                    </span>
+                    <span className="font-medium tabular-nums">{fmtRp(r.hpp_satuan)}</span>
+                    {!r.hpp_satuan && <span className="text-xs text-amber-700">HPP belum diset</span>}
+                  </li>
+                ))}
+              </ul>
+              {totalHpp > hargaJual && (
+                <p className="mt-1.5 rounded-md bg-red-50 px-2 py-1 text-sm text-red-700">
+                  HPP melebihi harga jual custom.
+                </p>
+              )}
+            </div>
+          )
+        })()}
+        {!custom?.aktif && (() => {
+          const rows = hpp ?? []
+          if (!rows.length) return null
+          const n = Math.max(1, qty || 1)
+          const totalHpp = rows.reduce((s, r) => s + r.qty * r.hpp_satuan, 0) * n
+          const hargaJual = Number(utama.find((p) => p.id === value)?.harga ?? 0) * n
+          return (
+            <div className="rounded-xl border bg-muted/30 px-3 py-2.5">
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <p className="text-xs font-medium text-muted-foreground">
+                  Komposisi HPP × {fmtNum(n)} paket
+                </p>
+                <p className="text-sm font-medium tabular-nums">HPP {fmtRp(totalHpp)}</p>
+              </div>
+              <ul className="mt-1.5 divide-y divide-border/60 text-sm">
+                {rows.map((r) => (
+                  <li key={r.hpp_components_id} className="flex flex-wrap items-baseline gap-x-2 py-1">
+                    <span className="font-medium">{r.nama_komponen}</span>
+                    <span className="text-muted-foreground tabular-nums">× {fmtNum(r.qty)}</span>
+                    <span className="ml-auto font-medium tabular-nums">{fmtRp(r.hpp_satuan)}</span>
+                    {!r.hpp_satuan && <span className="text-xs text-amber-700">harga belum diset</span>}
+                  </li>
+                ))}
+              </ul>
+              {totalHpp > hargaJual && (
+                <p className="mt-1.5 rounded-md bg-red-50 px-2 py-1 text-sm text-red-700">
+                  HPP melebihi harga jual paket.
+                </p>
+              )}
+            </div>
+          )
+        })()}
+
+        <Dialog.Root open={customOpen} onOpenChange={setCustomOpen}>
+          <Dialog.Portal>
+            <Dialog.Backdrop className="fixed inset-0 z-40 bg-black/50" />
+            <Dialog.Popup className="fixed top-1/2 left-1/2 z-50 flex max-h-[90vh] w-[calc(100vw-2rem)] max-w-xl -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-2xl bg-background shadow-2xl">
+              <div className="flex items-start justify-between gap-3 border-b px-5 py-4">
+                <div className="min-w-0">
+                  <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-brand">
+                    Custom paket
+                  </p>
+                  <Dialog.Title className="mt-1 font-heading text-xl font-semibold tracking-tight text-maroon">
+                    {draftPaket?.nama_paket ?? 'Paket'}
+                  </Dialog.Title>
+                  {draftAtribut.length > 0 && (
+                    <div className="mt-2 flex flex-wrap gap-1.5">
+                      {draftAtribut.map((a, i) => (
+                        <span
+                          key={`${i}-${a}`}
+                          className="rounded-full border border-emas/50 bg-emas/10 px-2.5 py-0.5 text-xs font-medium text-maroon"
+                        >
+                          {a}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+                <Dialog.Close
+                  type="button"
+                  aria-label="Tutup"
+                  className="inline-flex size-9 shrink-0 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted focus-visible:ring-2 focus-visible:ring-emas focus-visible:outline-none"
+                >
+                  <X className="h-4 w-4" />
+                </Dialog.Close>
+              </div>
+
+              <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-5">
+                <div className="flex items-center justify-between gap-3 rounded-xl border bg-muted/30 px-4 py-3">
+                  <div>
+                    <Label htmlFor="porsi-custom" className="text-sm font-medium">
+                      Porsi per paket
+                    </Label>
+                    {adaNasiBox && (
+                      <p className="mt-0.5 text-xs text-muted-foreground">
+                        Nasi box mengikuti jumlah porsi.
+                      </p>
+                    )}
+                  </div>
+                  <QtyStepper
+                    value={draftPorsi}
+                    onChange={ubahPorsi}
+                    label="porsi per paket"
+                  />
+                </div>
+
+                <div className="space-y-2">
+                  <div className="flex items-baseline justify-between">
+                    <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                      Komponen
+                    </p>
+                    <p className="text-xs text-muted-foreground tabular-nums">
+                      {draftLines.length} dipilih
+                    </p>
+                  </div>
+
+                  {draftLines.length > 0 ? (
+                    <ul className="divide-y rounded-xl border">
+                      {draftLines.map((l) => (
+                        <li
+                          key={l.id}
+                          className="flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2.5"
+                        >
+                          <div className="min-w-0 flex-1 basis-40">
+                            <p className="truncate text-sm font-medium">{l.nama}</p>
+                            <p
+                              className={`mt-0.5 text-xs tabular-nums ${l.ok ? 'text-muted-foreground' : 'text-destructive'}`}
+                            >
+                              {l.ok ? `${fmtRp(l.harga)} / unit` : l.error}
+                            </p>
+                          </div>
+                          <QtyStepper
+                            value={l.qty}
+                            onChange={(n) => qtyDraft(l.id, n)}
+                            size="sm"
+                            label={`qty ${l.nama}`}
+                          />
+                          <p className="w-24 text-right text-sm font-semibold tabular-nums">
+                            {l.ok ? fmtRp(l.harga * l.qty) : '—'}
+                          </p>
+                          <button
+                            type="button"
+                            onClick={() => hapusDraft(l.id)}
+                            aria-label={`Hapus ${l.nama}`}
+                            className="inline-flex size-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted hover:text-destructive focus-visible:ring-2 focus-visible:ring-emas focus-visible:outline-none"
+                          >
+                            <Trash2 className="size-4" />
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <div className="rounded-xl border border-dashed px-4 py-6 text-center">
+                      <p className="text-sm font-medium">Belum ada komponen</p>
+                      <p className="mt-0.5 text-xs text-muted-foreground">
+                        Tambahkan dari daftar di bawah.
+                      </p>
+                    </div>
+                  )}
+
+                  {opsiTambah.length > 0 ? (
+                    <select
+                      id="tambah-komponen"
+                      aria-label="Tambah komponen"
+                      value={pilihBaru}
+                      onChange={(e) => tambahDraft(e.target.value)}
+                      className="h-10 w-full rounded-lg border border-dashed border-input bg-transparent px-3 text-sm focus-visible:ring-2 focus-visible:ring-emas focus-visible:outline-none"
+                    >
+                      <option value="">+ Tambah komponen…</option>
+                      {kategoriOpsi.map((kat) => (
+                        <optgroup key={kat} label={kat}>
+                          {opsiTambah
+                            .filter((k) => k.kategori === kat)
+                            .map((k) => (
+                              <option key={k.id} value={k.id}>
+                                {k.nama}
+                              </option>
+                            ))}
+                        </optgroup>
+                      ))}
+                    </select>
+                  ) : (
+                    <p className="text-xs text-muted-foreground">
+                      Semua komponen sudah dipakai.
+                    </p>
+                  )}
+                </div>
+
+                <div className="space-y-1.5 border-t border-dashed pt-3">
+                  {draftHarga > 0 && (
+                    <div className="flex items-baseline justify-between text-sm text-muted-foreground">
+                      <span>Harga paket standar</span>
+                      <span className="tabular-nums">{fmtRp(draftHarga)}</span>
+                    </div>
+                  )}
+                  <div className="flex items-baseline justify-between">
+                    <span className="text-sm font-medium">Total custom</span>
+                    <span className="font-heading text-lg font-semibold text-brand tabular-nums">
+                      {fmtRp(draftTotal)}
+                    </span>
+                  </div>
+                  {draftHarga > 0 && selisih !== 0 && (
+                    <p className="mt-1 inline-flex rounded-md bg-emas/15 px-2 py-1 text-xs font-medium text-maroon tabular-nums">
+                      {selisih > 0
+                        ? `${fmtRp(selisih)} lebih tinggi dari harga paket standar.`
+                        : `${fmtRp(-selisih)} lebih rendah dari harga paket standar.`}
+                    </p>
+                  )}
+                  {!draftValid && draftLines.length > 0 && (
+                    <p className="mt-1 rounded-md bg-destructive/10 px-2 py-1 text-sm text-destructive">
+                      Semua komponen harus punya harga jual aktif.
+                    </p>
+                  )}
+                </div>
+              </div>
+
+              <div className="flex flex-col-reverse gap-2 border-t bg-muted/20 px-5 py-4 sm:flex-row sm:justify-end">
+                <Dialog.Close
+                  type="button"
+                  className="inline-flex h-10 items-center justify-center rounded-lg border border-input bg-background px-4 text-[15px] font-medium hover:bg-muted focus-visible:ring-2 focus-visible:ring-emas focus-visible:outline-none"
+                >
+                  Batal
+                </Dialog.Close>
+                <Button
+                  type="button"
+                  disabled={!draftValid}
+                  onClick={() => {
+                    custom?.onSimpan(
+                      draftRows.map((r) => ({ hpp_components_id: r.id, qty: r.qty })),
+                      porsiDraft,
+                    )
+                    setCustomOpen(false)
+                  }}
+                  className={`${GOLD_BTN} h-10 px-5`}
+                >
+                  Pakai custom
+                </Button>
+              </div>
+            </Dialog.Popup>
+          </Dialog.Portal>
+        </Dialog.Root>
       </CardContent>
     </Card>
   )
@@ -363,8 +1006,8 @@ export function OlahanSection({
 }) {
   return (
     <Card>
-      <CardHeader className="text-lg font-semibold text-[#c2185b]">
-        3. Olahan <span className="text-[#c2185b]">*</span>
+      <CardHeader className="text-base font-semibold text-maroon">
+        Olahan <span className="text-brand">*</span>
       </CardHeader>
       <CardContent className="grid gap-4 md:grid-cols-2">
         <fieldset>
@@ -373,7 +1016,7 @@ export function OlahanSection({
             {daging.map((o) => (
               <label key={o.id_olahan} className={RADIO_CARD}>
                 <input type="radio" name="daging" checked={dagingId === o.id_olahan}
-                  onChange={() => onDaging(o.id_olahan)} className="mr-2 accent-[#c2185b]" />
+                  onChange={() => onDaging(o.id_olahan)} className="mr-2 accent-brand" />
                 {o.nama_olahan}
               </label>
             ))}
@@ -386,7 +1029,7 @@ export function OlahanSection({
             {jeroan.map((o) => (
               <label key={o.id_olahan} className={RADIO_CARD}>
                 <input type="radio" name="jeroan" checked={jeroanId === o.id_olahan}
-                  onChange={() => onJeroan(o.id_olahan)} className="mr-2 accent-[#c2185b]" />
+                  onChange={() => onJeroan(o.id_olahan)} className="mr-2 accent-brand" />
                 {o.nama_olahan}
               </label>
             ))}
@@ -411,7 +1054,7 @@ export function AddonSection({
 }) {
   return (
     <Card>
-      <CardHeader className="text-lg font-semibold text-[#c2185b]">4. Add-on (opsional)</CardHeader>
+      <CardHeader className="text-base font-semibold text-maroon">Add-on</CardHeader>
       <CardContent className="grid gap-2">
         {addons.map((a) => (
           <div key={a.id} className="flex items-center gap-2 text-sm">
@@ -503,7 +1146,7 @@ export function InventorySection({
 
   return (
     <Card>
-      <CardHeader className="text-lg font-semibold text-[#c2185b]">5. Tambahan Pesanan (opsional)</CardHeader>
+      <CardHeader className="text-base font-semibold text-maroon">Tambahan pesanan</CardHeader>
       <CardContent className="grid gap-3">
         <div className="grid gap-1.5">
           <Label htmlFor="inv-search">Cari item (min. 2 huruf)</Label>
@@ -617,12 +1260,25 @@ export function BayarSection({
   metodeOptions,
   tanggalTransaksi,
   onTanggalTransaksi,
+  tanggalPenyembelihan,
+  onTanggalPenyembelihan,
   waktuTiba,
   onWaktuTiba,
+  jarakKirimHewan,
+  onJarakHewan,
+  ongkir,
+  ongkirBelumDiset,
+  jarakKirimDekorasi,
+  onJarakDekorasi,
+  ongkirDekorasi,
+  ongkirDekorasiBelumDiset,
+  tampilDekorasi = false,
   errorMetode,
   errorTanggal,
   errorKirim,
   errorTiba,
+  errorJarak,
+  errorJarakDekorasi,
 }: {
   tipe: 'TUNAI' | 'CICILAN'
   onTipe: (t: 'TUNAI' | 'CICILAN') => void
@@ -635,26 +1291,39 @@ export function BayarSection({
   metodeOptions: readonly string[]
   tanggalTransaksi?: string
   onTanggalTransaksi?: (v: string) => void
+  tanggalPenyembelihan: string
+  onTanggalPenyembelihan: (v: string) => void
   waktuTiba: string
   onWaktuTiba: (v: string) => void
+  jarakKirimHewan: string
+  onJarakHewan: (v: string) => void
+  ongkir: number
+  ongkirBelumDiset?: boolean
+  jarakKirimDekorasi: string
+  onJarakDekorasi: (v: string) => void
+  ongkirDekorasi: number
+  ongkirDekorasiBelumDiset?: boolean
+  tampilDekorasi?: boolean
   errorMetode?: string | null
   errorTanggal?: string | null
   errorKirim?: string | null
   errorTiba?: string | null
+  errorJarak?: string | null
+  errorJarakDekorasi?: string | null
 }) {
   return (
     <Card>
-      <CardHeader className="text-lg font-semibold text-[#c2185b]">6. Pembayaran & jadwal</CardHeader>
+      <CardHeader className="text-base font-semibold text-maroon">Pembayaran & jadwal</CardHeader>
       <CardContent className="grid gap-4 sm:grid-cols-2 lg:grid-cols-1">
         <div className="grid gap-1.5">
           <Label>
-            Tipe pembayaran <span className="text-[#c2185b]">*</span>
+            Tipe pembayaran <span className="text-brand">*</span>
           </Label>
           <div className="flex gap-2">
             {(['TUNAI', 'CICILAN'] as const).map((t) => (
               <label key={t} className={`${RADIO_CARD} flex-1 text-center capitalize`}>
                 <input type="radio" name="tipe" checked={tipe === t}
-                  onChange={() => onTipe(t)} className="mr-2 accent-[#c2185b]" />
+                  onChange={() => onTipe(t)} className="mr-2 accent-brand" />
                 {t}
               </label>
             ))}
@@ -667,7 +1336,7 @@ export function BayarSection({
         </div>
         <div className="grid gap-1.5">
           <Label htmlFor="metode">
-            Metode pembayaran <span className="text-[#c2185b]">*</span>
+            Metode pembayaran <span className="text-brand">*</span>
           </Label>
           <select
             id="metode"
@@ -676,7 +1345,7 @@ export function BayarSection({
             onChange={(e) => onMetode(e.target.value)}
             aria-invalid={!!errorMetode}
             aria-describedby={errorMetode ? 'err-metode' : undefined}
-            className="h-11 rounded-lg border border-input bg-transparent px-2 text-[15px] focus-visible:ring-2 focus-visible:ring-[#e8b10c] focus-visible:outline-none"
+            className="h-11 rounded-lg border border-input bg-transparent px-2 text-[15px] focus-visible:ring-2 focus-visible:ring-emas focus-visible:outline-none"
           >
             {metodeOptions.map((m) => (
               <option key={m} value={m}>{m}</option>
@@ -687,7 +1356,7 @@ export function BayarSection({
         {onTanggalTransaksi && (
         <div className="grid gap-1.5">
           <Label htmlFor="tgl">
-            Tanggal transaksi <span className="text-[#c2185b]">*</span>
+            Tanggal transaksi <span className="text-brand">*</span>
           </Label>
           <Input id="tgl" type="date" required value={tanggalTransaksi ?? ''} className="h-11 text-[15px]"
             aria-invalid={!!errorTanggal}
@@ -697,8 +1366,13 @@ export function BayarSection({
         </div>
         )}
         <div className="grid gap-1.5">
+          <Label htmlFor="tanggal-penyembelihan">Tanggal penyembelihan</Label>
+          <Input id="tanggal-penyembelihan" type="date" value={tanggalPenyembelihan} className="h-11 text-[15px]"
+            onChange={(e) => onTanggalPenyembelihan(e.target.value)} />
+        </div>
+        <div className="grid gap-1.5">
           <Label htmlFor="kirim">
-            Jadwal kirim <span className="text-[#c2185b]">*</span>
+            Jadwal kirim <span className="text-brand">*</span>
           </Label>
           <Input id="kirim" type="datetime-local" required value={waktuKirim} className="h-11 text-[15px]"
             aria-invalid={!!errorKirim}
@@ -708,7 +1382,7 @@ export function BayarSection({
         </div>
         <div className="grid gap-1.5">
           <Label htmlFor="tiba">
-            Jadwal tiba <span className="text-[#c2185b]">*</span>
+            Jadwal tiba <span className="text-brand">*</span>
           </Label>
           <Input id="tiba" type="datetime-local" required value={waktuTiba} className="h-11 text-[15px]"
             aria-invalid={!!errorTiba}
@@ -716,6 +1390,46 @@ export function BayarSection({
             onChange={(e) => onWaktuTiba(e.target.value)} />
           {errorTiba && <p id="err-tiba" className="text-sm text-red-600">{errorTiba}</p>}
         </div>
+        <div className="grid gap-1.5">
+          <Label htmlFor="jarak">Jarak antar hewan (km)</Label>
+          <Input id="jarak" type="number" min={0} step="0.1" inputMode="decimal" value={jarakKirimHewan}
+            className="h-11 text-[15px]"
+            aria-invalid={!!errorJarak}
+            aria-describedby={errorJarak ? 'err-jarak' : undefined}
+            onChange={(e) => onJarakHewan(e.target.value)} />
+          {errorJarak && <p id="err-jarak" className="text-sm text-red-600">{errorJarak}</p>}
+          <p className="text-xs text-muted-foreground">Gratis sampai 20 km; di atasnya dikenai tarif ongkir.</p>
+          {ongkir > 0 && <p className="text-sm text-muted-foreground">Ongkir otomatis: {fmtRp(ongkir)}</p>}
+          {ongkirBelumDiset && (
+            <p className="text-sm text-amber-700">Harga ongkir belum diset untuk cabang ini — ongkir tidak ditambahkan.</p>
+          )}
+        </div>
+        {tampilDekorasi && (
+          <div className="grid gap-1.5">
+            <Label htmlFor="jarak-dekorasi">Jarak dekorasi (km)</Label>
+            <Input id="jarak-dekorasi" type="number" min={0} step="0.1" inputMode="decimal" value={jarakKirimDekorasi}
+              className="h-11 text-[15px]"
+              aria-invalid={!!errorJarakDekorasi}
+              aria-describedby={errorJarakDekorasi ? 'err-jarak-dekorasi' : undefined}
+              onChange={(e) => onJarakDekorasi(e.target.value)} />
+            {errorJarakDekorasi && (
+              <p id="err-jarak-dekorasi" className="text-sm text-red-600">{errorJarakDekorasi}</p>
+            )}
+            <p className="text-xs text-muted-foreground">
+              Gratis sampai 10 km; di atasnya dikenai tarif per km kelebihan.
+            </p>
+            {ongkirDekorasi > 0 && (
+              <p className="text-sm text-muted-foreground">
+                Ongkir dekorasi otomatis: {fmtRp(ongkirDekorasi)}
+              </p>
+            )}
+            {ongkirDekorasiBelumDiset && (
+              <p className="text-sm text-amber-700">
+                Harga ongkir dekorasi belum diset untuk cabang ini — ongkir tidak ditambahkan.
+              </p>
+            )}
+          </div>
+        )}
       </CardContent>
     </Card>
   )
@@ -739,6 +1453,7 @@ function SummaryRow({ label, value }: { label: string; value: string }) {
 
 export function OrderSummary({
   paketNama,
+  pilihanLabel,
   qty,
   hargaPaket,
   dagingNama,
@@ -748,6 +1463,10 @@ export function OrderSummary({
   base,
   addonTotal,
   invTotal,
+  ongkir,
+  jarakKm,
+  ongkirDekorasi,
+  jarakDekorasiKm,
   diskon,
   total,
   tipe,
@@ -760,6 +1479,7 @@ export function OrderSummary({
   showSubmit = true,
 }: {
   paketNama: string
+  pilihanLabel?: string
   qty: number
   hargaPaket: number
   dagingNama?: string
@@ -769,6 +1489,10 @@ export function OrderSummary({
   base: number
   addonTotal: number
   invTotal: number
+  ongkir?: number
+  jarakKm?: number
+  ongkirDekorasi?: number
+  jarakDekorasiKm?: number
   diskon: number
   total: number
   tipe: string
@@ -785,16 +1509,17 @@ export function OrderSummary({
 
   return (
     <Card>
-      <CardHeader className="text-lg font-semibold text-[#c2185b]">Ringkasan order</CardHeader>
+      <CardHeader className="text-base font-semibold text-maroon">Ringkasan</CardHeader>
       <CardContent className="space-y-3">
         <div className="rounded-lg border bg-muted/30 p-3">
-          <p className="text-[11px] font-medium tracking-widest text-muted-foreground uppercase">Paket</p>
+          <p className="text-xs font-medium text-muted-foreground">Paket</p>
           <p className="mt-0.5 font-medium">{paketNama || 'Belum dipilih'}</p>
           {paketNama && (
             <p className="text-sm text-muted-foreground tabular-nums">
               {fmtNum(qty)} × {fmtRp(hargaPaket)}
             </p>
           )}
+          {paketNama && pilihanLabel && <p className="mt-1 text-xs text-muted-foreground">{pilihanLabel}</p>}
         </div>
 
         {(dagingNama || jeroanNama) && (
@@ -806,7 +1531,7 @@ export function OrderSummary({
 
         {addonLines.length > 0 && (
           <div className="space-y-1 border-t pt-3 text-sm">
-            <p className="text-[11px] font-medium tracking-widest text-muted-foreground uppercase">
+            <p className="text-xs font-medium text-muted-foreground">
               Add-on ({fmtNum(addonCount)})
             </p>
             {addonLines.map((l) => (
@@ -822,7 +1547,7 @@ export function OrderSummary({
 
         {invLines.length > 0 && (
           <div className="space-y-1 border-t pt-3 text-sm">
-            <p className="text-[11px] font-medium tracking-widest text-muted-foreground uppercase">
+            <p className="text-xs font-medium text-muted-foreground">
               Tambahan ({fmtNum(invCount)})
             </p>
             {invLines.map((l) => (
@@ -841,15 +1566,19 @@ export function OrderSummary({
           <SummaryRow label="Paket" value={fmtRp(base)} />
           <SummaryRow label="Add-on" value={fmtRp(addonTotal)} />
           <SummaryRow label="Tambahan" value={fmtRp(invTotal)} />
+          {ongkir ? <SummaryRow label={`Ongkir (${fmtNum(jarakKm)} km)`} value={fmtRp(ongkir)} /> : null}
+          {ongkirDekorasi ? (
+            <SummaryRow label={`Ongkir dekorasi (${fmtNum(jarakDekorasiKm)} km)`} value={fmtRp(ongkirDekorasi)} />
+          ) : null}
           {diskon > 0 && <SummaryRow label="Diskon" value={`− ${fmtRp(diskon)}`} />}
           <div className="flex items-center justify-between border-t pt-2 text-base font-semibold">
             <span>Total</span>
-            <span className="text-[#c2185b] tabular-nums">{fmtRp(total)}</span>
+            <span className="text-brand tabular-nums">{fmtRp(total)}</span>
           </div>
         </div>
 
         <div className="space-y-0.5 border-t pt-3 text-sm">
-          <p className="text-[11px] font-medium tracking-widest text-muted-foreground uppercase">Pembayaran</p>
+          <p className="text-xs font-medium text-muted-foreground">Pembayaran</p>
           <p className="font-medium capitalize">
             {tipe} · {metode}
           </p>

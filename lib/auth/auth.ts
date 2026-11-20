@@ -2,6 +2,11 @@ import 'server-only'
 import { redirect } from 'next/navigation'
 import { createClient } from '@/lib/supabase/server'
 
+// Role pusat yang boleh melihat/mengubah semua cabang (tidak terikat id_lokasi akun).
+export const ROLES_SEMUA_LOKASI = ['branch_operation', 'finance']
+
+export const bolehSemuaLokasi = (role: string) => ROLES_SEMUA_LOKASI.includes(role)
+
 export async function requireRole(allowed: string[]){
     const supabase = await createClient()
     const {data } = await supabase.auth.getClaims()

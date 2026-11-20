@@ -11,6 +11,7 @@ export type EditStockRow = {
   nama_barang: string | null
   kategori: string | null
   satuan: string | null
+  basis?: string | null
   stock: number | null
   min_stock: number | null
   hpp_average: number | null
@@ -36,6 +37,7 @@ export default function FormEditStok({
     nama: '',
     kategori: '',
     satuan: '',
+    basis: 'PORSI',
     stock: '',
     hpp: '',
     min: '',
@@ -52,6 +54,7 @@ export default function FormEditStok({
         nama: item.nama_barang ?? '',
         kategori: item.kategori ?? '',
         satuan: item.satuan ?? '',
+        basis: item.basis ?? 'PORSI',
         stock: String(item.stock ?? 0),
         hpp: String(item.hpp_average ?? 0),
         min: item.min_stock == null ? '' : String(item.min_stock),
@@ -105,6 +108,7 @@ export default function FormEditStok({
           nama_barang: nama,
           kategori: masuk.kategori.trim() || null,
           satuan: masuk.satuan.trim() || null,
+          basis: masuk.basis,
           stock,
           hpp_average: hpp,
           min_stock: min,
@@ -137,7 +141,7 @@ export default function FormEditStok({
           >
             <div className="flex items-start justify-between gap-4 border-b px-5 py-4">
               <div className="min-w-0">
-                <Dialog.Title className="font-heading text-xl font-semibold tracking-tight text-[#4a0f30]">
+                <Dialog.Title className="font-heading text-xl font-semibold tracking-tight text-maroon">
                   Ubah Barang
                 </Dialog.Title>
                 <p className="mt-1 text-sm text-muted-foreground">
@@ -147,14 +151,14 @@ export default function FormEditStok({
               <Dialog.Close
                 type="button"
                 aria-label="Tutup"
-                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted focus-visible:ring-2 focus-visible:ring-[#e8b10c] focus-visible:outline-none"
+                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted focus-visible:ring-2 focus-visible:ring-emas focus-visible:outline-none"
               >
                 <X className="h-4 w-4" />
               </Dialog.Close>
             </div>
 
             <div className="space-y-4 p-5">
-              <div className="flex gap-2.5 rounded-xl border border-[#e8b10c]/60 bg-[#e8b10c]/10 p-3 text-sm text-[#4a0f30]">
+              <div className="flex gap-2.5 rounded-xl border border-emas/60 bg-emas/10 p-3 text-sm text-maroon">
                 <Info className="mt-0.5 h-4 w-4 shrink-0" />
                 <p>
                   Isi <span className="font-semibold">Stok</span> dengan total akhir. Contoh: stok 3782
@@ -162,13 +166,13 @@ export default function FormEditStok({
                 </p>
               </div>
 
-              <section className="rounded-xl border border-[#4a0f30]/10 bg-[#4a0f30]/5 p-4">
+              <section className="rounded-xl border border-maroon/10 bg-maroon/5 p-4">
                 <div className="mb-3 flex items-center gap-2">
-                  <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-[#c2185b]/10 text-[#c2185b]">
+                  <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-brand/10 text-brand">
                     <Package className="h-4 w-4" />
                   </span>
                   <div>
-                    <h3 className="text-sm font-semibold text-[#4a0f30]">Informasi barang</h3>
+                    <h3 className="text-sm font-semibold text-maroon">Informasi barang</h3>
                     <p className="text-xs text-muted-foreground">Data master yang dipakai semua lokasi.</p>
                   </div>
                 </div>
@@ -221,17 +225,31 @@ export default function FormEditStok({
                       className={`${inputCls} w-full`}
                     />
                   </label>
+                  <label className="block sm:col-span-2">
+                    <span className="mb-1.5 block text-xs font-medium tracking-wide text-muted-foreground uppercase">
+                      Basis keluar (resep)
+                    </span>
+                    <select
+                      value={masuk.basis}
+                      onChange={(e) => setMasuk((p) => ({ ...p, basis: e.target.value }))}
+                      className={`${inputCls} w-full`}
+                    >
+                      <option value="PORSI">Per porsi (qty = porsi x pesanan)</option>
+                      <option value="ANAK">Per anak (qty = jumlah anak)</option>
+                      <option value="PAKET">Per paket (qty = jumlah pesanan)</option>
+                    </select>
+                  </label>
                 </div>
               </section>
 
-              <section className="rounded-xl border border-[#4a0f30]/10 bg-[#4a0f30]/5 p-4">
+              <section className="rounded-xl border border-maroon/10 bg-maroon/5 p-4">
                 <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
-                    <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-[#e8b10c]/20 text-[#4a0f30]">
+                    <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-emas/20 text-maroon">
                       <Boxes className="h-4 w-4" />
                     </span>
                     <div>
-                      <h3 className="text-sm font-semibold text-[#4a0f30]">Stok & harga</h3>
+                      <h3 className="text-sm font-semibold text-maroon">Stok & harga</h3>
                       <p className="text-xs text-muted-foreground">Nilai stok di lokasi ini.</p>
                     </div>
                   </div>
@@ -318,14 +336,14 @@ export default function FormEditStok({
             <div className="flex flex-col gap-2 border-t bg-muted/20 px-5 py-4 sm:flex-row sm:justify-end">
               <Dialog.Close
                 type="button"
-                className="inline-flex h-10 items-center justify-center rounded-lg border border-input bg-background px-4 text-[15px] font-medium hover:bg-muted focus-visible:ring-2 focus-visible:ring-[#e8b10c] focus-visible:outline-none"
+                className="inline-flex h-10 items-center justify-center rounded-lg border border-input bg-background px-4 text-[15px] font-medium hover:bg-muted focus-visible:ring-2 focus-visible:ring-emas focus-visible:outline-none"
               >
                 Batal
               </Dialog.Close>
               <button
                 type="submit"
                 disabled={busy}
-                className="inline-flex h-10 items-center justify-center rounded-full bg-[#e8b10c] px-5 text-[15px] font-bold text-[#4a0f30] transition-colors hover:bg-[#f5c234] focus-visible:ring-2 focus-visible:ring-[#4a0f30] focus-visible:outline-none disabled:opacity-50"
+                className="inline-flex h-10 items-center justify-center rounded-full bg-emas px-5 text-[15px] font-bold text-maroon transition-colors hover:bg-emas-hover focus-visible:ring-2 focus-visible:ring-maroon focus-visible:outline-none disabled:opacity-50"
               >
                 {busy ? 'Menyimpan…' : 'Simpan Perubahan'}
               </button>

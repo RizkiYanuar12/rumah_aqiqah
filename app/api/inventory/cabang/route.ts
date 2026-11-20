@@ -5,7 +5,7 @@ import { catatMasuk, hapusStokLokasi, ubahBarangLokasi } from '@/lib/inventory/p
 
 // GET /api/inventory/cabang
 export async function GET(req: Request) {
-    const auth = await requireApiRole(['cso'])
+    const auth = await requireApiRole(['cso', 'branch_manager'])
     if ('error' in auth) return NextResponse.json({ error: auth.error }, { status: auth.status })
     if(!auth.idLokasi) {
         return NextResponse.json({ error: "Akun tidak punya lokasi" }, {status: 400})
@@ -45,7 +45,7 @@ export async function GET(req: Request) {
 
 // POST /api/inventory/cabang — catat barang masuk di lokasi CSO.
 export async function POST(req: Request) {
-    const auth = await requireApiRole(['cso'])
+    const auth = await requireApiRole(['cso', 'branch_manager'])
     if ('error' in auth) return NextResponse.json({ error: auth.error }, { status: auth.status })
     if (!auth.idLokasi) return NextResponse.json({ error: 'Akun belum punya lokasi' }, { status: 400 })
 
@@ -66,7 +66,7 @@ export async function POST(req: Request) {
 
 // PATCH /api/inventory/cabang — ubah data barang + stok di lokasi CSO.
 export async function PATCH(req: Request) {
-    const auth = await requireApiRole(['cso'])
+    const auth = await requireApiRole(['cso', 'branch_manager'])
     if ('error' in auth) return NextResponse.json({ error: auth.error }, { status: auth.status })
     if (!auth.idLokasi) return NextResponse.json({ error: 'Akun belum punya lokasi' }, { status: 400 })
 
@@ -77,6 +77,7 @@ export async function PATCH(req: Request) {
         nama_barang: String(body?.nama_barang ?? ''),
         kategori: body?.kategori == null ? null : String(body.kategori),
         satuan: body?.satuan == null ? null : String(body.satuan),
+        basis: body?.basis == null ? null : String(body.basis),
         stock: body?.stock == null || body.stock === '' ? null : Number(body.stock),
         hpp_average: body?.hpp_average == null || body.hpp_average === '' ? null : Number(body.hpp_average),
         min_stock: body?.min_stock == null || body.min_stock === '' ? null : Number(body.min_stock),
@@ -87,7 +88,7 @@ export async function PATCH(req: Request) {
 
 // DELETE /api/inventory/cabang?nama=... — hapus baris stok lokasi CSO yang sudah 0.
 export async function DELETE(req: Request) {
-    const auth = await requireApiRole(['cso'])
+    const auth = await requireApiRole(['cso', 'branch_manager'])
     if ('error' in auth) return NextResponse.json({ error: auth.error }, { status: auth.status })
     if (!auth.idLokasi) return NextResponse.json({ error: 'Akun belum punya lokasi' }, { status: 400 })
 

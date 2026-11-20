@@ -15,16 +15,20 @@ const PEMBAYARAN_COLUMNS =
 type OrderBilling = {
     closing_id: number | null
     id_lokasi: string
-    nama_customer: string
-    no_hp: string
-    alamat: string
-    customer_email: string | null
 }
 
 // Kunci idempotensi transfer: tXid unik per transaksi, jadi notifikasi & inquiry
 // menghasilkan kunci yang sama (tidak dobel catat).
 export function gatewayRefTrx(tXid: string): string {
     return `trx:${tXid}`
+}
+
+// NICEPAY referenceNo mengidentifikasi satu percobaan VA, bukan seluruh order.
+// Panjang maksimum 40 karakter; bigint + prefix + 12 hex tetap di bawah batas.
+function buatReferenceGateway(): string {
+    // UUID 128-bit dikonversi ke desimal: hanya angka dan unik per percobaan.
+    // Panjang maksimum 39 digit, masih di bawah batas referenceNo 40 karakter.
+    return BigInt(`0x${crypto.randomUUID().replaceAll('-', '')}`).toString(10)
 }
 
 type HasilTutupVa = {
@@ -41,6 +45,13 @@ async function tandaiVaInvalid(admin: SupabaseClient, idBayar: string): Promise<
         .eq('status_payment', 'PENDING')
 }
 
+async function tandaiGatewayCancelled(admin: SupabaseClient, idBayar: string): Promise<void> {
+    await admin.from('payment_gateway_transactions').update({
+        status: 'CANCELLED',
+        updated_at: new Date().toISOString(),
+    }).eq('id_bayar', idBayar).neq('status', 'PAID')
+}
+
 // Normal VA hanya boleh sekali pakai. Sebelum VA baru dibuat, VA lama harus
 // dibatalkan. Kalau NICEPAY bilang sudah dibayar (9330), jangan buat VA baru
 // dulu: pembayaran itu harus direkonsiliasi lewat inquiry.
@@ -53,6 +64,7 @@ export async function tutupVaAktif(
     const tXid = String(va.raw_payload?.tXid ?? va.gateway_ref?.replace('va:', '') ?? '')
     if (!tXid) {
         await tandaiVaInvalid(admin, va.id_bayar)
+        await tandaiGatewayCancelled(admin, va.id_bayar)
         return { ok: true, code: 'OK' }
     }
 
@@ -77,12 +89,13 @@ export async function tutupVaAktif(
     }
 
     await tandaiVaInvalid(admin, va.id_bayar)
+    await tandaiGatewayCancelled(admin, va.id_bayar)
     return { ok: true, code: 'OK' }
 }
 
 export async function sisaTagihan(
     admin: SupabaseClient,
-    orderId: string
+    orderId: number | string
 ): Promise<Tagihan | null> {
     const {data, error} = await admin
         .from('v_status_pembayaran_order')
@@ -103,7 +116,7 @@ export async function sisaTagihan(
 // VA aktif = baris PENDING. Maksimal 1 (unique partial index di DB).
 export async function vaAktif(
     admin: SupabaseClient,
-    orderId: string
+    orderId: number | string
 ): Promise<PembayaranRow | null> {
     const { data } = await admin
         .from('pembayaran')
@@ -118,7 +131,7 @@ export async function vaAktif(
 // Tagihan banyak order sekaligus (1 query) untuk halaman list.
 export async function tagihanBatch(
     admin: SupabaseClient,
-    orderIds: string[]
+    orderIds: (number | string)[]
 ): Promise<Record<string, Tagihan>> {
     if (!orderIds.length) return {}
     const { data } = await admin
@@ -141,7 +154,7 @@ export async function tagihanBatch(
 // Riwayat pembayaran banyak order sekaligus (1 query), terbaru dulu.
 export async function riwayatBatch(
     admin: SupabaseClient,
-    orderIds: string[]
+    orderIds: (number | string)[]
 ): Promise<Record<string, PembayaranRow[]>> {
     if (!orderIds.length) return {}
     const { data } = await admin
@@ -163,7 +176,7 @@ async function dataBilling(admin: SupabaseClient, order: OrderBilling) {
         ? (
             await admin
                 .from('closing')
-                .select('nama_customer,no_hp,email_customer,alamat,kota,kode_pos,wilayah')
+                .select('nama_customer,no_hp,email_customer,alamat,kota,wilayah')
                 .eq('id', order.closing_id)
                 .maybeSingle()
         ).data
@@ -173,13 +186,14 @@ async function dataBilling(admin: SupabaseClient, order: OrderBilling) {
         ? (await admin.from('lokasi').select('nama').eq('id_lokasi', kodeWilayah).maybeSingle()).data
         : null
     return {
-        name: closing?.nama_customer ?? order.nama_customer ?? 'Customer',
-        phone: closing?.no_hp ?? order.no_hp ?? '',
-        email: closing?.email_customer ?? order.customer_email ?? '',
-        address: closing?.alamat ?? order.alamat ?? '',
+        name: closing?.nama_customer ?? 'Customer',
+        phone: closing?.no_hp ?? '',
+        email: closing?.email_customer ?? '',
+        address: closing?.alamat ?? '',
         city: closing?.kota ?? lokasi?.nama ?? '',
+        // billingState wajib non-kosong di NICEPAY; pakai nama cabang
+        // (tidak ada kolom provinsi - keputusan 17 Nov).
         state: lokasi?.nama ?? '',
-        postalCode: closing?.kode_pos ?? '',
     }
 }
 
@@ -189,13 +203,13 @@ async function dataBilling(admin: SupabaseClient, order: OrderBilling) {
 // Gagal VA tidak menggagalkan pesanan -> pemanggil hanya menampilkan warning.
 export async function buatVirtualAccount(
     admin: SupabaseClient,
-    orderId: string,
+    orderId: number | string,
     nominalDiminta?: number,
     bankCd: VaBank = 'CENA'
 ): Promise<HasilVa> {
     const { data: order } = await admin
         .from('orders')
-        .select('id_pesanan,status,harga_final,id_lokasi,closing_id,nama_customer,no_hp,alamat,customer_email')
+        .select('id_pesanan,status,harga_final,id_lokasi,closing_id')
         .eq('id_pesanan', orderId)
         .maybeSingle()
     if (!order) return { ok: false, code: 'ORDER_TIDAK_ADA', message: 'Pesanan tidak ditemukan' }
@@ -259,25 +273,73 @@ export async function buatVirtualAccount(
     }
 
     const billing = await dataBilling(admin, order as OrderBilling)
+    const referenceNo = buatReferenceGateway()
+    // Payload lengkap (tanpa merchantToken): kegagalan NICEPAY harus bisa
+    // didiagnosis dari DB, bukan hanya dari resultMsg generik.
+    const requestPayload = {
+        referenceNo,
+        amount: nominal,
+        currency: 'IDR',
+        paymentMethod: 'VIRTUAL_ACCOUNT',
+        bankCode: bankCd,
+        billingPostCd: '12870',
+        goodsName: `Akikah ${billing.name}`,
+        billing,
+    }
+    const now = new Date().toISOString()
+    const { data: gatewayTx, error: eGatewayInsert } = await admin
+        .from('payment_gateway_transactions')
+        .insert({
+            order_id: orderId,
+            reference_no: referenceNo,
+            payment_method: 'VIRTUAL_ACCOUNT',
+            bank_code: bankCd,
+            amount: nominal,
+            currency: 'IDR',
+            status: 'PENDING_REGISTRATION',
+            request_payload: requestPayload,
+            created_at: now,
+            updated_at: now,
+        })
+        .select('id')
+        .single()
+    if (eGatewayInsert || !gatewayTx) {
+        console.error('Simpan transaksi gateway gagal', eGatewayInsert?.message)
+        return { ok: false, code: 'GAGAL', message: 'Gagal menyiapkan transaksi VA' }
+    }
+
     const va = await buatVa({
-        referenceNo: orderId,
+        referenceNo,
         amount: nominal,
         goodsName: `Akikah ${billing.name}`,
         bankCd,
         customer: billing,
     })
-    if (!va.ok) return { ok: false, code: va.code ?? 'GAGAL', message: va.error }
+    if (!va.ok) {
+        await admin.from('payment_gateway_transactions').update({
+            status: 'FAILED',
+            response_payload: { error: va.error, code: va.code ?? 'GAGAL', raw: va.raw },
+            updated_at: new Date().toISOString(),
+        }).eq('id', gatewayTx.id)
+        return { ok: false, code: va.code ?? 'GAGAL', message: va.error }
+    }
 
     // RPC buat_va_pending tidak mengisi va_number & gateway_ref -> diisi di sini.
     const { data: idBayar, error: eRpc } = await admin.rpc('buat_va_pending', {
         p_order_id: orderId,
         p_total: nominal,
-        p_reference_no: orderId,
+        p_reference_no: referenceNo,
         p_raw: va.data.raw,
     })
     if (eRpc || !idBayar) {
         // Jangan biarkan VA yatim di NICEPAY.
         await batalVa({ tXid: va.data.tXid, amount: nominal, reason: 'Gagal membuat VA' })
+        await admin.from('payment_gateway_transactions').update({
+            status: 'FAILED',
+            txid: va.data.tXid,
+            response_payload: va.data.raw,
+            updated_at: new Date().toISOString(),
+        }).eq('id', gatewayTx.id)
         return { ok: false, code: 'GAGAL', message: eRpc?.message ?? 'Gagal menyimpan data VA' }
     }
 
@@ -293,7 +355,32 @@ export async function buatVirtualAccount(
         .single()
     if (eUpd || !updated) {
         await batalVa({ tXid: va.data.tXid, amount: nominal, reason: 'Gagal menyimpan nomor VA' })
+        await tandaiVaInvalid(admin, String(idBayar))
+        await admin.from('payment_gateway_transactions').update({
+            status: 'FAILED', txid: va.data.tXid,
+            response_payload: va.data.raw, updated_at: new Date().toISOString(),
+        }).eq('id', gatewayTx.id)
         return { ok: false, code: 'GAGAL', message: eUpd?.message ?? 'Gagal menyimpan nomor VA' }
+    }
+
+    const { error: eGatewayUpdate } = await admin.from('payment_gateway_transactions').update({
+        txid: va.data.tXid,
+        va_number: va.data.vacctNo,
+        bank_code: va.data.bankCd || bankCd,
+        amount: va.data.amount,
+        status: 'PENDING',
+        id_bayar: idBayar,
+        response_payload: va.data.raw,
+        updated_at: new Date().toISOString(),
+    }).eq('id', gatewayTx.id)
+    if (eGatewayUpdate) {
+        await batalVa({ tXid: va.data.tXid, amount: nominal, reason: 'Gagal menyimpan transaksi gateway' })
+        await tandaiVaInvalid(admin, String(idBayar))
+        await admin.from('payment_gateway_transactions').update({
+            status: 'FAILED', txid: va.data.tXid,
+            response_payload: va.data.raw, updated_at: new Date().toISOString(),
+        }).eq('id', gatewayTx.id)
+        return { ok: false, code: 'GAGAL', message: 'Gagal menyimpan transaksi gateway' }
     }
     return { ok: true, va: updated as PembayaranRow, reused: false, replaced }
 }
@@ -301,7 +388,7 @@ export async function buatVirtualAccount(
 // Catat pembayaran manual (cash/transfer teller). gateway_ref unik per klik.
 export async function catatPembayaranManual(
     admin: SupabaseClient,
-    orderId: string,
+    orderId: number | string,
     input: {
         total: number
         nama?: string | null
@@ -358,7 +445,7 @@ export async function catatPembayaranManual(
 
 async function vaDariNomor(
     admin: SupabaseClient,
-    orderId: string,
+    orderId: number | string,
     vaNumber: string,
 ): Promise<PembayaranRow | null> {
     if (!vaNumber) return null
@@ -380,7 +467,7 @@ async function vaDariNomor(
 // terbayar, tetapi tetap terlihat di riwayat untuk rekonsiliasi.
 async function catatKelebihan(
     admin: SupabaseClient,
-    orderId: string,
+    orderId: number | string,
     va: PembayaranRow,
     notif: NotifikasiVa,
     applied: number,
@@ -411,7 +498,7 @@ async function catatKelebihan(
 // Idempoten lewat gateway_ref 'trx:<tXid>'.
 export async function catatTransferVa(
     admin: SupabaseClient,
-    orderId: string,
+    orderId: number | string,
     notif: NotifikasiVa
 ): Promise<HasilBayar> {
     if (!verifikasiTokenNotifikasi(notif)) {
@@ -519,6 +606,44 @@ export async function catatTransferVa(
         return { ok: false, code: kode, message: 'Pembayaran ditolak' }
     }
 
+    // Sinkronkan lifecycle gateway untuk pembayaran dari webhook maupun inquiry.
+    if (notif.status === '0' && ['OK', 'LUNAS', 'DUPLIKAT', 'SUDAH_LUNAS', 'BATAL'].includes(kode)) {
+        const { data: gatewayTx } = await admin
+            .from('payment_gateway_transactions')
+            .select('id')
+            .eq('order_id', orderId)
+            .eq('txid', notif.tXid)
+            .maybeSingle()
+        if (gatewayTx) {
+            const { data: refund } = await admin
+                .from('pembayaran')
+                .select('id_bayar')
+                .eq('order_id', orderId)
+                .eq('gateway_ref', `reversal:${notif.tXid}`)
+                .maybeSingle()
+            const { data: payment } = await admin
+                .from('pembayaran')
+                .select('id_bayar')
+                .eq('order_id', orderId)
+                .eq('gateway_ref', gatewayRefTrx(notif.tXid))
+                .maybeSingle()
+            const { data: overpayment } = payment ? { data: null } : await admin
+                .from('pembayaran')
+                .select('id_bayar')
+                .eq('order_id', orderId)
+                .eq('gateway_ref', `overpay:${notif.tXid}`)
+                .maybeSingle()
+            if (!refund) {
+                await admin.from('payment_gateway_transactions').update({
+                    status: 'PAID',
+                    paid_at: new Date().toISOString(),
+                    ...((payment?.id_bayar ?? overpayment?.id_bayar) ? { id_bayar: payment?.id_bayar ?? overpayment?.id_bayar } : {}),
+                    updated_at: new Date().toISOString(),
+                }).eq('id', gatewayTx.id)
+            }
+        }
+    }
+
     // VA Normal tidak boleh dipakai lagi setelah ada pembayaran (termasuk
     // sebagian) karena nominalnya sudah basi. Kalau pembayaran masuk ke VA
     // lama, VA baru yang sedang aktif juga ikut ditutup: sisanya sudah berubah.
@@ -549,12 +674,115 @@ export async function catatTransferVa(
     }
 }
 
+type HasilReversalVa = {
+    ok: boolean
+    code: 'REVERSED' | 'DUPLIKAT' | 'TOKEN_INVALID' | 'STATUS_INVALID' | 'NOMINAL_INVALID' | 'PEMBAYARAN_TIDAK_ADA' | 'GAGAL'
+    message?: string
+    sisaBayar?: number
+}
+
+// Reversal NICEPAY membalik uang yang sebelumnya sudah dicatat sebagai PAYMENT.
+// Tambahkan REFUND positif: v_status_pembayaran_order mengurangkannya dari total.
+export async function catatReversalVa(
+    admin: SupabaseClient,
+    orderId: number | string,
+    notif: NotifikasiVa,
+): Promise<HasilReversalVa> {
+    if (!verifikasiTokenNotifikasi(notif)) {
+        return { ok: false, code: 'TOKEN_INVALID', message: 'Token notifikasi tidak cocok' }
+    }
+    if (notif.status !== '1' || !notif.tXid) {
+        return { ok: false, code: 'STATUS_INVALID', message: 'Notifikasi bukan reversal yang valid' }
+    }
+    if (!Number.isFinite(notif.amt) || notif.amt <= 0) {
+        return { ok: false, code: 'NOMINAL_INVALID', message: 'Nominal reversal tidak valid' }
+    }
+
+    const { data: gatewayTx } = await admin
+        .from('payment_gateway_transactions')
+        .select('id,amount,status,reference_no')
+        .eq('order_id', orderId)
+        .eq('txid', notif.tXid)
+        .maybeSingle()
+    if (gatewayTx && (gatewayTx.reference_no !== notif.referenceNo || Number(gatewayTx.amount) !== notif.amt)) {
+        return { ok: false, code: 'NOMINAL_INVALID', message: 'Referensi atau nominal reversal tidak cocok dengan transaksi gateway' }
+    }
+
+    const reversalRef = `reversal:${notif.tXid}`
+    const { data: refundExists, error: eRefundCheck } = await admin
+        .from('pembayaran')
+        .select('id_bayar')
+        .eq('order_id', orderId)
+        .eq('gateway_ref', reversalRef)
+        .maybeSingle()
+    if (eRefundCheck) return { ok: false, code: 'GAGAL', message: eRefundCheck.message }
+    if (refundExists) {
+        if (gatewayTx) {
+            await admin.from('payment_gateway_transactions').update({
+                status: 'REVERSED', updated_at: new Date().toISOString(),
+            }).eq('id', gatewayTx.id)
+        }
+        return { ok: true, code: 'DUPLIKAT', sisaBayar: (await sisaTagihan(admin, orderId))?.sisaBayar }
+    }
+
+    const { data: payment, error: ePayment } = await admin
+        .from('pembayaran')
+        .select('id_bayar,total_bayar,va_number,bank_tujuan,nama_pembayar')
+        .eq('order_id', orderId)
+        .eq('gateway_ref', gatewayRefTrx(notif.tXid))
+        .eq('jenis_transaksi', 'PAYMENT')
+        .eq('status_payment', 'PAID')
+        .maybeSingle()
+    if (ePayment) return { ok: false, code: 'GAGAL', message: ePayment.message }
+    if (!payment) {
+        if (gatewayTx) {
+            const { error } = await admin.from('payment_gateway_transactions').update({
+                status: 'REVERSED', updated_at: new Date().toISOString(),
+            }).eq('id', gatewayTx.id)
+            if (error) return { ok: false, code: 'GAGAL', message: error.message }
+        }
+        return { ok: false, code: 'PEMBAYARAN_TIDAK_ADA', message: 'Pembayaran asal tidak ditemukan untuk dibalik' }
+    }
+
+    // REFUND mengikuti nilai PAYMENT yang masuk ke tagihan; nominal VA bruto
+    // bisa lebih besar bila sebagian transfer sebelumnya dicatat sebagai overpay.
+    const now = new Date().toISOString()
+    const { error: eRefund } = await admin.from('pembayaran').insert({
+        order_id: orderId,
+        jenis_transaksi: 'REFUND',
+        status_payment: 'PAID',
+        sumber: 'VA',
+        nama_pembayar: payment.nama_pembayar || notif.billingNm || null,
+        nama_bank: null,
+        total_bayar: payment.total_bayar,
+        va_number: payment.va_number || notif.vacctNo || null,
+        gateway_ref: reversalRef,
+        raw_payload: { ...notif.raw, kind: 'REVERSAL', original_gateway_ref: gatewayRefTrx(notif.tXid) },
+        paid_at: now,
+        verified_by: null,
+        verified_at: now,
+        created_at: now,
+    })
+    if (eRefund && eRefund.code !== '23505') {
+        return { ok: false, code: 'GAGAL', message: eRefund.message }
+    }
+
+    if (gatewayTx) {
+        const { error } = await admin.from('payment_gateway_transactions').update({
+            status: 'REVERSED',
+            updated_at: new Date().toISOString(),
+        }).eq('id', gatewayTx.id)
+        if (error) return { ok: false, code: 'GAGAL', message: error.message }
+    }
+    return { ok: true, code: 'REVERSED', sisaBayar: (await sisaTagihan(admin, orderId))?.sisaBayar }
+}
+
 // Cek status VA ke NICEPAY. Notifikasi bisa telat ~90 detik, jadi butuh jalur ini.
 // idBayar opsional: cek VA lama/nonaktif lewat barisnya sendiri (fallback webhook).
 // Catatan: inquiry tidak menyebut jumlah deposit aktual -> dicatat sebesar nominal VA.
 export async function cekStatusVa(
     admin: SupabaseClient,
-    orderId: string,
+    orderId: number | string,
     idBayar?: string
 ): Promise<HasilCek> {
     let va: PembayaranRow | null
@@ -577,7 +805,13 @@ export async function cekStatusVa(
         return { ok: false, code: 'VA_TIDAK_ADA', message: 'Data VA tidak punya tXid', dicatat: false }
     }
 
-    const res = await inquiry({ tXid, referenceNo: orderId, amount: va.total_bayar })
+    const { data: gatewayTx } = await admin
+        .from('payment_gateway_transactions')
+        .select('reference_no')
+        .eq('id_bayar', va.id_bayar)
+        .maybeSingle()
+    const referenceNo = gatewayTx?.reference_no ?? String(orderId)
+    const res = await inquiry({ tXid, referenceNo, amount: va.total_bayar })
     if (!res.ok) {
         return { ok: false, code: 'GAGAL', message: res.error, dicatat: false }
     }
@@ -594,7 +828,7 @@ export async function cekStatusVa(
 
     const notif: NotifikasiVa = {
         tXid,
-        referenceNo: orderId,
+        referenceNo,
         vacctNo: res.data.vacctNo || va.va_number || '',
         amt: va.total_bayar,
         amtText: String(va.total_bayar),

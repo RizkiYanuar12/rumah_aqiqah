@@ -10,6 +10,13 @@
 !.yarn/releases
 !.yarn/versions
 
+# Folder
+*.xlsx
+*.pdf
+*.sql
+*.csv
+*.pptx
+
 # testing
 /coverage
 

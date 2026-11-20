@@ -18,7 +18,7 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
   const admin = createAdminClient()
   const { data: order, error: eGet } = await admin
     .from('orders')
-    .select('id_pesanan,status,cso_id,id_lokasi')
+    .select('id_pesanan,status,closer_id,id_lokasi')
     .eq('id_pesanan', id)
     .single()
   if (eGet || !order) return NextResponse.json({ error: 'Order tidak ditemukan' }, { status: 404 })

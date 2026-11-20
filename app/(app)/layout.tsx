@@ -5,6 +5,7 @@ import { cookies } from 'next/headers'
 import { SidebarProvider, SidebarTrigger, SidebarInset, SIDEBAR_COOKIE_NAME } from '@/components/ui/sidebar'
 import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
+import { hitungBatchDiajukan } from '@/lib/inventory/pengajuan-badge'
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   const supabase = await createClient()
@@ -23,11 +24,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   if (role === 'inventory') {
     const admin = createAdminClient()
     const { data } = await admin.from('pengajuan').select('batch_id,status').neq('status', 'DIBATALKAN')
-    initialPendingCount = new Set(
-      ((data ?? []) as { batch_id: string; status: string }[])
-        .filter((r) => r.status === 'DIAJUKAN')
-        .map((r) => r.batch_id),
-    ).size
+    initialPendingCount = hitungBatchDiajukan(data as { batch_id: string; status: string }[] | null)
   }
 
   if (!data?.claims) return <>{children}</>

@@ -1,9 +1,14 @@
-﻿import { requireRole } from '@/lib/auth/auth'
+import { requireRole } from '@/lib/auth/auth'
 import { createAdminClient } from '@/lib/supabase/admin'
 import DaftarPengajuan, { type PengajuanRow } from './daftar-pengajuan'
 
-export default async function PengajuanPage() {
+export default async function PengajuanPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ batch?: string }>
+}) {
   const { role, idLokasi } = await requireRole(['cso', 'branch_manager', 'inventory'])
+  const { batch } = await searchParams
   const admin = createAdminClient()
 
   let q = admin
@@ -11,13 +16,15 @@ export default async function PengajuanPage() {
     .select('batch_id,batch_date,id_lokasi,status,created_at,sku,qty,nama_barang,alasan_tolak,ditolak_oleh,ditolak_at')
     .order('created_at', { ascending: false })
     .limit(200)
-  if (role === 'cso') {
+  if (role === 'cso' || role === 'branch_manager') {
     if (!idLokasi) {
       return (
         <div className="mx-auto w-full max-w-[1600px]">
-          <p className="text-[11px] font-semibold tracking-[0.2em] text-[#c2185b] uppercase">Inventory</p>
-          <h1 className="mt-1 font-heading text-4xl font-semibold tracking-[-0.03em] text-[#4a0f30]">History Pengajuan</h1>
-          <span aria-hidden className="mt-2 block h-1 w-12 rounded-full bg-linear-to-r from-[#c2185b] to-[#e8b10c]" />
+          <p className="text-[11px] font-semibold tracking-[0.2em] text-brand uppercase">Inventory</p>
+          <h1 className="mt-1 font-heading text-4xl font-semibold tracking-[-0.03em] text-maroon">
+            History Pengajuan
+          </h1>
+          <span aria-hidden className="mt-2 block h-1 w-12 rounded-full bg-linear-to-r from-brand to-emas" />
           <p className="mt-3 text-sm text-red-700">Akun belum punya lokasi.</p>
         </div>
       )
@@ -29,9 +36,11 @@ export default async function PengajuanPage() {
   if (error) {
     return (
       <div className="mx-auto w-full max-w-[1600px]">
-        <p className="text-[11px] font-semibold tracking-[0.2em] text-[#c2185b] uppercase">Inventory</p>
-        <h1 className="mt-1 font-heading text-4xl font-semibold tracking-[-0.03em] text-[#4a0f30]">History Pengajuan</h1>
-        <span aria-hidden className="mt-2 block h-1 w-12 rounded-full bg-linear-to-r from-[#c2185b] to-[#e8b10c]" />
+        <p className="text-[11px] font-semibold tracking-[0.2em] text-brand uppercase">Inventory</p>
+        <h1 className="mt-1 font-heading text-4xl font-semibold tracking-[-0.03em] text-maroon">
+          {role === 'inventory' ? 'Pengajuan Restock' : 'History Pengajuan'}
+        </h1>
+        <span aria-hidden className="mt-2 block h-1 w-12 rounded-full bg-linear-to-r from-brand to-emas" />
         <p className="mt-3 text-sm text-red-700">Gagal memuat pengajuan: {error.message}</p>
       </div>
     )
@@ -87,8 +96,9 @@ export default async function PengajuanPage() {
     <DaftarPengajuan
       initialRows={rows as never}
       mode={role === 'inventory' ? 'pusat' : 'cabang'}
-      namaLokasi={role === 'cso' ? (namaLokasi.get(idLokasi!) ?? idLokasi!) : 'Gudang Pusat'}
+      namaLokasi={role === 'inventory' ? 'Gudang Pusat' : (namaLokasi.get(idLokasi!) ?? idLokasi!)}
       stokPusat={stokPusat}
+      initialBatch={batch?.trim() || null}
     />
   )
 }

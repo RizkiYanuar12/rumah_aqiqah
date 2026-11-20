@@ -16,9 +16,9 @@ import {
 } from '@/lib/payments/types'
 
 const PILL_BAYAR: Record<string, string> = {
-    LUNAS: 'border-[#34eb3d]/70 bg-[#34eb3d]/15 text-[#050505]',
-    ON_PROGRESS: 'border-[#e8b10c]/70 bg-[#e8b10c]/15 text-[#4a0f30]',
-    BELUM_BAYAR: 'border-[#c2185b]/40 bg-[#c2185b]/5 text-[#c2185b]',
+    LUNAS: 'border-hijau/70 bg-hijau/15 text-[#050505]',
+    ON_PROGRESS: 'border-emas/70 bg-emas/15 text-maroon',
+    BELUM_BAYAR: 'border-brand/40 bg-brand/5 text-brand',
 }
 
 const LABEL_BAYAR: Record<string, string> = {
@@ -36,7 +36,7 @@ const LABEL_STATUS_VA: Record<string, string> = {
 }
 
 const BTN =
-    'inline-flex min-h-9 items-center justify-center rounded-lg border border-input px-3 text-[15px] font-medium hover:bg-muted focus-visible:ring-2 focus-visible:ring-[#e8b10c] focus-visible:outline-none disabled:opacity-50'
+    'inline-flex min-h-9 items-center justify-center rounded-lg border border-input px-3 text-[15px] font-medium hover:bg-muted focus-visible:ring-2 focus-visible:ring-emas focus-visible:outline-none disabled:opacity-50'
 
 function formatRibuan(value: string) {
     const digits = value.replace(/\D/g, '').replace(/^0+(?=\d)/, '')
@@ -81,7 +81,7 @@ export default function PanelBayar({
     canMakeVa,
     onChanged,
 }: {
-    orderId: string
+    orderId: number
     metode: string | null
     tagihan?: Tagihan
     riwayat?: PembayaranRow[]
@@ -127,7 +127,8 @@ export default function PanelBayar({
             })
             const json = await res.json().catch(() => null)
             if (!res.ok) {
-                setError(json?.error ?? json?.message ?? 'Gagal memproses pembayaran')
+                const message = json?.error ?? json?.message ?? 'Gagal memproses pembayaran'
+                setError(json?.code ? `${message} (kode: ${json.code})` : message)
                 onChanged()
                 return false
             }
@@ -192,7 +193,7 @@ export default function PanelBayar({
             </div>
 
             {va && (
-                <div className="flex flex-wrap items-center gap-2 rounded-lg border border-[#e8b10c]/60 bg-[#e8b10c]/10 px-3 py-2">
+                <div className="flex flex-wrap items-center gap-2 rounded-lg border border-emas/60 bg-emas/10 px-3 py-2">
                     <span className="text-xs tracking-wide text-muted-foreground uppercase">
                         Virtual Account
                     </span>
@@ -274,7 +275,7 @@ export default function PanelBayar({
                                 }
                             )
                         }
-                        className="h-10 rounded-full bg-[#e8b10c] px-4 text-[15px] font-bold text-[#4a0f30] hover:bg-[#f5c234]"
+                        className="h-10 rounded-full bg-emas px-4 text-[15px] font-bold text-maroon hover:bg-emas-hover"
                     >
                         {saving === 'manual' ? 'Menyimpan…' : 'Catat bayar'}
                     </Button>
@@ -282,13 +283,13 @@ export default function PanelBayar({
             )}
 
             {canMakeVa && !lunas && (
-                <section className="overflow-hidden rounded-xl border border-[#e8b10c]/40 bg-[#e8b10c]/[0.04]">
-                    <div className="flex items-start gap-3 border-b border-[#e8b10c]/30 bg-[#e8b10c]/10 px-4 py-3">
-                        <span className="grid size-9 shrink-0 place-items-center rounded-full bg-[#e8b10c]/20 text-[#4a0f30]">
+                <section className="overflow-hidden rounded-xl border border-emas/40 bg-emas/4">
+                    <div className="flex items-start gap-3 border-b border-emas/30 bg-emas/10 px-4 py-3">
+                        <span className="grid size-9 shrink-0 place-items-center rounded-full bg-emas/20 text-maroon">
                             <Landmark className="size-4" />
                         </span>
                         <div className="min-w-0">
-                            <h4 className="text-sm font-semibold text-[#4a0f30]">Virtual Account</h4>
+                            <h4 className="text-sm font-semibold text-maroon">Virtual Account</h4>
                             <p className="text-xs text-muted-foreground">
                                 Buat nomor VA untuk pembayaran penuh atau cicilan.
                             </p>
@@ -302,7 +303,7 @@ export default function PanelBayar({
                                     <button
                                         type="button"
                                         onClick={() => setVaTotal(fmtNum(sisa))}
-                                        className="text-xs font-medium text-[#c2185b] hover:underline"
+                                        className="text-xs font-medium text-brand hover:underline"
                                     >
                                         Isi sisa penuh
                                     </button>
@@ -331,7 +332,7 @@ export default function PanelBayar({
                                     id={`va-bank-${orderId}`}
                                     value={bankVa}
                                     onChange={(e) => setBankVa(e.target.value as VaBank)}
-                                    className="h-11 w-full rounded-lg border border-input bg-background px-3 text-[15px] focus-visible:ring-2 focus-visible:ring-[#e8b10c] focus-visible:outline-none"
+                                    className="h-11 w-full rounded-lg border border-input bg-background px-3 text-[15px] focus-visible:ring-2 focus-visible:ring-emas focus-visible:outline-none"
                                 >
                                     {VA_BANKS.map((b) => (
                                         <option key={b.code} value={b.code}>
@@ -342,7 +343,7 @@ export default function PanelBayar({
                                 <p className="text-xs text-muted-foreground">Pilih bank tujuan transfer.</p>
                             </div>
                         </div>
-                        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#e8b10c]/30 pt-3">
+                        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-emas/30 pt-3">
                             <div className="text-sm">
                                 <span className="text-muted-foreground">Sisa tagihan </span>
                                 <span className="font-semibold tabular-nums">{fmtRp(sisa)}</span>
@@ -366,7 +367,7 @@ export default function PanelBayar({
                                         bank: bankVa,
                                     })
                                 }}
-                                className="h-11 w-full rounded-full bg-[#e8b10c] px-5 text-[15px] font-bold whitespace-nowrap text-[#4a0f30] hover:bg-[#f5c234] sm:w-auto"
+                                className="h-11 w-full rounded-full bg-emas px-5 text-[15px] font-bold whitespace-nowrap text-maroon hover:bg-emas-hover sm:w-auto"
                             >
                                 {saving === 'va' ? 'Membuat VA…' : va ? 'Ganti VA' : 'Buat Virtual Account'}
                             </Button>
@@ -381,7 +382,7 @@ export default function PanelBayar({
                 </p>
             )}
             {info && (
-                <p className="rounded-lg border border-[#e8b10c]/60 bg-[#e8b10c]/10 px-3 py-2 text-sm text-[#4a0f30]">
+                <p className="rounded-lg border border-emas/60 bg-emas/10 px-3 py-2 text-sm text-maroon">
                     {info}
                 </p>
             )}
@@ -425,9 +426,9 @@ export default function PanelBayar({
                                     <span
                                         className={`inline-block rounded border px-1.5 py-0 text-xs font-bold tracking-widest uppercase ${
                                             r.status_payment === 'PAID'
-                                                ? 'border-[#34eb3d]/70 bg-[#34eb3d]/15'
+                                                ? 'border-hijau/70 bg-hijau/15'
                                                 : r.status_payment === 'PENDING'
-                                                  ? 'border-[#e8b10c]/70 bg-[#e8b10c]/15 text-[#4a0f30]'
+                                                  ? 'border-emas/70 bg-emas/15 text-maroon'
                                                   : 'border-red-300 bg-red-50 text-red-700'
                                         }`}
                                     >
@@ -484,7 +485,7 @@ export default function PanelBayar({
                                                 <button
                                                     type="button"
                                                     onClick={() => setEditPengirim(null)}
-                                                    className="text-sm underline underline-offset-2 hover:text-[#c2185b]"
+                                                    className="text-sm underline underline-offset-2 hover:text-brand"
                                                 >
                                                     Batal
                                                 </button>
@@ -499,7 +500,7 @@ export default function PanelBayar({
                                                         bank: pengirim?.bank ?? '',
                                                     })
                                                 }
-                                                className="text-sm underline underline-offset-2 hover:text-[#c2185b]"
+                                                className="text-sm underline underline-offset-2 hover:text-brand"
                                             >
                                                 {adaPengirim ? 'Ubah pengirim' : 'Isi pengirim'}
                                             </button>
@@ -514,7 +515,7 @@ export default function PanelBayar({
                                                     id_bayar: r.id_bayar,
                                                 })
                                             }
-                                            className="text-sm underline underline-offset-2 hover:text-[#c2185b]"
+                                            className="text-sm underline underline-offset-2 hover:text-brand"
                                         >
                                             {saving === `cek-${r.id_bayar}` ? 'Mengecek dana…' : 'Cek dana VA lama'}
                                         </button>

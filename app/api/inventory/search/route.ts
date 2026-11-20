@@ -5,7 +5,7 @@ import { createAdminClient } from '@/lib/supabase/admin'
 // GET /api/inventory/search?q=nasi&limit=20
 // → { items: [{ sku, nama_barang, satuan, stock, hpp_average }] }
 export async function GET(req: Request) {
-  const auth = await requireApiRole(['seo', 'cso'])
+  const auth = await requireApiRole(['seo', 'cso', 'branch_manager'])
   if ('error' in auth) return NextResponse.json({ error: auth.error }, { status: auth.status })
   if (!auth.idLokasi) {
     return NextResponse.json({ error: 'Akun belum punya lokasi' }, { status: 400 })
@@ -18,7 +18,7 @@ export async function GET(req: Request) {
   const admin = createAdminClient()
   let query = admin
     .from('stock_lokasi')
-    .select('sku,stock,hpp_average, inventory(sku,nama_barang,satuan)')
+    .select('sku,stock,hpp_average, inventory(sku,nama_barang,satuan,basis)')
     .eq('id_lokasi', auth.idLokasi)
   if (q) {
     // Saring SKU di DB dulu (koma/tanda kurung dipecah parser or(), buang).
@@ -46,6 +46,7 @@ export async function GET(req: Request) {
         sku: r.sku as string,
         nama_barang: (inv as { nama_barang?: string } | null)?.nama_barang ?? (r.sku as string),
         satuan: (inv as { satuan?: string } | null)?.satuan ?? '',
+        basis: (inv as { basis?: string } | null)?.basis ?? 'PORSI',
         stock: Number(r.stock) || 0,
         hpp_average: Number(r.hpp_average) || 0,
       }

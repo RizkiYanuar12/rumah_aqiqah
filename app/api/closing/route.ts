@@ -2,16 +2,18 @@ import { NextResponse } from 'next/server'
 import { requireApiRole } from '@/lib/auth/auth'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { createOrderFromDetail } from '@/lib/orders/create'
-import { type AddonIn, type InventoryIn } from '@/lib/orders/types'
+import { type AddonIn, type InventoryIn, type KomponenCustomIn } from '@/lib/orders/types'
 import { METODE_PEMBAYARAN } from '@/lib/orders/status'
-import { SUMBER_INFORMASI, STATUS, CLOSING_ORDERS_SELECT, JENIS_CUSTOMER, isNoHpValid, isKotaValid, isKodePosValid } from '@/lib/closing'
+import { STATUS, CLOSING_ORDERS_SELECT, JENIS_CUSTOMER, isNoHpValid } from '@/lib/closing'
+import { validasiAnak } from '@/lib/anak'
+import { resolveSumberInformasi } from '@/lib/sumber-informasi'
 
 const CUSTOMER_COLUMNS =
-  'id,nama_customer,no_hp,email_customer,alamat,jenis_customer,kota,kode_pos,wilayah,sumber_informasi,status,created_by,created_at' +
+  'id,nama_customer,no_hp,email_customer,alamat,jenis_customer,kota,wilayah,id_sumber_informasi,sumber_kemitraan,sic_mappings(sumber_informasi,kategori_sic),kemitraan(nama,kode),status,created_by,created_at' +
   `,orders(${CLOSING_ORDERS_SELECT})`
 
 export async function GET(req: Request) {
-  const auth = await requireApiRole(['seo', 'cso'])
+  const auth = await requireApiRole(['seo', 'cso', 'branch_manager'])
   if ('error' in auth) return NextResponse.json({ error: auth.error }, { status: auth.status })
 
   const status = new URL(req.url).searchParams.get('status')
@@ -32,10 +34,11 @@ export async function GET(req: Request) {
 }
 
 export async function POST(req: Request) {
-  const auth = await requireApiRole(['seo', 'cso'])
+  const auth = await requireApiRole(['seo', 'cso', 'branch_manager'])
   if ('error' in auth) return NextResponse.json({ error: auth.error }, { status: auth.status })
 
-  if (!auth.idLokasi) {
+  // SEO boleh closing untuk cabang mana pun (cabang dipilih di form).
+  if (auth.role !== 'seo' && !auth.idLokasi) {
     return NextResponse.json(
       { error: 'Akun belum punya lokasi (app_metadata.id_lokasi kosong). Minta admin set, lalu login ulang.' },
       { status: 400 },
@@ -47,10 +50,10 @@ export async function POST(req: Request) {
   const no_hp = body?.no_hp?.trim?.()
   const alamat = body?.alamat?.trim?.()
   const email = body?.email_customer?.trim?.() || body?.email?.trim?.() || null
-  const sumber = body?.sumber_informasi
+  const idSumber = body?.id_sumber_informasi
+  const sumberKemitraan = body?.sumber_kemitraan?.trim?.() || null
   const jenisCustomer = body?.jenis_customer
-  const kota = body?.kota?.trim?.() ?? ''
-  const kodePos = body?.kode_pos?.trim?.() ?? ''
+  const idCabang = typeof body?.id_lokasi_cabang === 'string' ? body.id_lokasi_cabang.trim() : ''
   const order = body?.order ?? null
 
   if (!nama || !nama.trim()) {return NextResponse.json({ error: 'Nama wajib diisi' }, { status: 400 })}
@@ -65,20 +68,14 @@ export async function POST(req: Request) {
   
   if (!alamat) { return NextResponse.json({ error: 'Alamat wajib diisi' }, { status: 400 }) }
   
-  if (!(SUMBER_INFORMASI as readonly string[]).includes(sumber)) {
-    return NextResponse.json({ error: 'Sumber tidak valid' }, { status: 400 })
+  if (!idSumber || typeof idSumber !== 'string') {
+    return NextResponse.json({ error: 'Sumber informasi wajib dipilih', field: 'sumber' }, { status: 400 })
   }
-  
+
   if (!(JENIS_CUSTOMER as readonly string[]).includes(jenisCustomer)){
     return NextResponse.json({ error: 'Jenis customer tidak valid'}, {status: 400})
   }
-  
-  if (!isKotaValid(kota)) {return NextResponse.json({error: 'Mohon Masukkan Kota Tempat Customer Berada', field: 'kota'}, { status: 400 })}
 
-  if (!kodePos) {return NextResponse.json({error: 'Kode pos wajib diisi', field: 'kode_pos'}, {status: 400})}
-
-  if (!isKodePosValid(kodePos)) {return NextResponse.json({error: 'Kode pos harus 5 digit (mis. 40115)', field: 'kode_pos'}, {status: 400})}
-  
   if (!order) {return NextResponse.json({ error: 'Rincian order wajib diisi' }, { status: 400 }) }
   
   if (!(METODE_PEMBAYARAN as readonly string[]).includes(order?.metode_pembayaran)) {
@@ -99,7 +96,33 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: 'Jadwal tiba wajib diisi' }, { status: 400 })
   }
 
+  const anak = validasiAnak(body?.anak)
+  if (!anak.ok) {
+    return NextResponse.json({ error: anak.error, field: anak.field }, { status: 400 })
+  }
+
   const admin = createAdminClient()
+
+  if (!idCabang) {
+    return NextResponse.json({ error: 'Cabang wajib dipilih', field: 'kota' }, { status: 400 })
+  }
+  const { data: cabang } = await admin
+    .from('lokasi')
+    .select('id_lokasi,nama,jenis,is_active')
+    .eq('id_lokasi', idCabang)
+    .maybeSingle()
+  if (!cabang || cabang.jenis !== 'CABANG' || cabang.is_active === false) {
+    return NextResponse.json({ error: 'Cabang tidak valid', field: 'kota' }, { status: 400 })
+  }
+  if (auth.role !== 'seo' && idCabang !== auth.idLokasi) {
+    return NextResponse.json({ error: 'Cabang order harus cabang akunmu' }, { status: 403 })
+  }
+
+  const sumber = await resolveSumberInformasi(admin, idSumber, sumberKemitraan)
+  if (!sumber.ok) {
+    const field = sumber.error.startsWith('Detail') ? 'kemitraan' : 'sumber'
+    return NextResponse.json({ error: sumber.error, field }, { status: 400 })
+  }
 
   // Duplikat tidak ditolak; tampilkan warning + riwayat
   const { data: riwayat } = await admin
@@ -109,14 +132,43 @@ export async function POST(req: Request) {
 
   const { data: created, error: eCreate } = await admin
     .from('closing')
-    .insert({ nama_customer: nama, no_hp, email_customer: email, alamat, jenis_customer: jenisCustomer, kota, kode_pos: kodePos, wilayah: auth.idLokasi, sumber_informasi: sumber, created_by: auth.userId, status: 'BARU' })
-    .select('id,nama_customer,no_hp,email_customer,alamat,jenis_customer, kota, kode_pos, wilayah, sumber_informasi,status,created_by,created_at')
+    .insert({ nama_customer: nama, no_hp, email_customer: email, alamat, jenis_customer: jenisCustomer, kota: cabang.nama, wilayah: idCabang, id_sumber_informasi: idSumber, sumber_kemitraan: sumber.sumberKemitraan, created_by: auth.userId, status: 'BARU' })
+    .select('id,nama_customer,no_hp,email_customer,alamat,jenis_customer,kota,wilayah,id_sumber_informasi,sumber_kemitraan,status,created_by,created_at')
     .single()
   if (eCreate || !created) {
     return NextResponse.json({ error: eCreate?.message ?? 'Gagal menyimpan closing' }, { status: 500 })
   }
 
+  const { error: eAnak } = await admin.from('anak').insert(
+    anak.data.map((a) => ({
+      closing_id: created.id,
+      ...a,
+      keterangan: a.keterangan || null,
+    })),
+  )
+  if (eAnak) {
+    await admin.from('closing').delete().eq('id', created.id)
+    if (eAnak.message?.includes('anak_jenis_kelamin_check')) {
+      return NextResponse.json({ error: 'Jenis kelamin tidak valid', field: 'anak.0.jenis_kelamin' }, { status: 400 })
+    }
+    return NextResponse.json({ error: eAnak.message ?? 'Gagal menyimpan data anak' }, { status: 500 })
+  }
+
   const addons: AddonIn[] = Array.isArray(order?.addons) ? order.addons : []
+  const hppOverrides = Array.isArray(order?.hpp_overrides)
+    ? order.hpp_overrides.map((v: { hpp_components_id?: string; qty?: number }) => ({
+        hpp_components_id: String(v?.hpp_components_id ?? ''),
+        qty: Number(v?.qty ?? 0),
+      }))
+    : []
+  const rawPilihan = Array.isArray(order?.pilihan_komponen) ? (order.pilihan_komponen as unknown[]) : []
+  const pilihanKomponen = [...new Set(rawPilihan.map((v) => String(v ?? '').trim()).filter(Boolean))]
+  const komponenCustom: KomponenCustomIn[] = Array.isArray(order?.komponen_custom)
+    ? order.komponen_custom.map((v: { hpp_components_id?: string; qty?: number }) => ({
+        hpp_components_id: String(v?.hpp_components_id ?? '').trim(),
+        qty: Number(v?.qty ?? 0),
+      }))
+    : []
   const inventory: InventoryIn[] = Array.isArray(order?.inventory)
     ? order.inventory.map((v: { sku?: string; qty?: number; harga?: number }) => ({
         sku: String(v?.sku ?? ''),
@@ -126,32 +178,44 @@ export async function POST(req: Request) {
     : []
   const result = await createOrderFromDetail(admin, {
     closing_id: created.id,
-    nama_customer: nama,
-    no_hp,
-    alamat,
-    customer_email: email,
     paket_id: order?.paket_id,
     qty: Number(order?.qty ?? 1),
     olahan_daging: order?.olahan_daging,
     olahan_jeroan: order?.olahan_jeroan,
     addons,
     inventory,
+    hpp_overrides: hppOverrides,
+    pilihan_komponen: pilihanKomponen,
+    komponen_custom: komponenCustom,
+    porsi_custom: order?.porsi_custom != null ? Number(order.porsi_custom) : undefined,
     tipe_pembayaran: order?.tipe_pembayaran,
     metode_pembayaran: order?.metode_pembayaran,
     diskon: Number(order?.diskon ?? 0),
+    jarak_kirim_hewan:
+      order?.jarak_kirim_hewan == null || order.jarak_kirim_hewan === '' ? null : Number(order.jarak_kirim_hewan),
+    jarak_kirim_dekorasi:
+      order?.jarak_kirim_dekorasi == null || order.jarak_kirim_dekorasi === ''
+        ? null
+        : Number(order.jarak_kirim_dekorasi),
     tanggal_transaksi,
+    waktu_penyembelihan:
+      order?.waktu_penyembelihan == null || order.waktu_penyembelihan === ''
+        ? null
+        : new Date(`${String(order.waktu_penyembelihan).slice(0, 10)}T12:00:00+07:00`).toISOString(),
     waktu_kirim,
     waktu_tiba,
     userId: auth.userId,
-    idLokasi: auth.idLokasi,
+    idLokasi: idCabang,
   })
   if (!result.ok) {
+    await admin.from('anak').delete().eq('closing_id', created.id)
     await admin.from('closing').delete().eq('id', created.id)
     return NextResponse.json({ error: result.error }, { status: result.status })
   }
 
   const warnings: string[] = []
   if (riwayat?.length) warnings.push('No HP sudah terdaftar sebelumnya')
+  if (result.warnings?.length) warnings.push(...result.warnings)
 
   // VA dibuat manual dari menu Pesanan (nominal bisa cicilan), bukan saat closing.
   return NextResponse.json(

@@ -4,31 +4,41 @@ import { useMemo, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { Card, CardContent } from '@/components/ui/card'
-import { ChevronDown, ChevronUp } from 'lucide-react'
+import { ChevronDown, ChevronUp, Check, ChefHat, Download, Truck } from 'lucide-react'
 import { ORDER_STATUS } from '@/lib/orders/status'
 import { tenggatLabel, hariWIB } from '@/lib/closing'
 import { fmtDate, fmtNum, fmtRp } from '@/lib/utils/format'
 import type { PembayaranRow, Tagihan } from '@/lib/payments/types'
+import type { PoData } from '@/lib/po'
 import PanelBayar from './_components/panel-bayar'
+import SuratOrder, { type SuratAnak } from './_components/surat-order'
+import PoDokumen from './_components/po-dokumen'
 
 export type OrderOlahan = { nama_olahan: string; kategori: string }
 
 export type OrderLine = {
   id_baris: string
-  nama_paket: string
+  nama_item: string
   kategori: string
   qty: number
   harga_satuan: number
+  hpp_satuan?: number
+  hpp_total?: number
   order_olahan?: OrderOlahan[]
   paket?: { tipe: string | null; anak: string | null; porsi: number | null; jenis: string | null; jumlah_hewan: number | null } | null
 }
 
 export type OrderClosing = {
-  id: string
+  id: string | number
   nama_customer: string
   no_hp: string
   email_customer?: string | null
   alamat: string
+  jenis_customer?: string | null
+  sic_mappings?:
+    | { sumber_informasi: string }
+    | { sumber_informasi: string }[]
+    | null
 } | null
 
 export type OrderItem = {
@@ -38,44 +48,71 @@ export type OrderItem = {
 }
 
 export type OrderRow = {
-  id_pesanan: string
+  id_pesanan: number
   status: string | null
   tipe_pembayaran: string | null
   metode_pembayaran: string | null
   harga_final: number | null
-  qty_paket: number | null
+  qty: number | null
   diskon: number | null
   waktu_kirim: string | null
   waktu_tiba: string | null
+  waktu_penyembelihan: string | null
   tanggal_transaksi: string | null
   created_at: string
-  cso_id: string
-  customer_email: string | null
+  closer_id: string
   closing: OrderClosing
   order_lines: OrderLine[]
   order_items: OrderItem[]
 }
 
 const PILL_ORDER: Record<string, string> = {
-  PENDING:  'border-[#c2185b]/40 bg-[#c2185b]/5 text-[#c2185b]',
-  DIPROSES: 'border-[#e8b10c]/70 bg-[#e8b10c]/15 text-[#4a0f30]',
-  SELESAI:  'border-[#34eb3d]/70 bg-[#34eb3d]/15 text-[#050505]',
+  PENDING:  'border-brand/40 bg-brand/5 text-brand',
+  DIPROSES: 'border-emas/70 bg-emas/15 text-maroon',
+  SELESAI:  'border-hijau/70 bg-hijau/15 text-[#050505]',
   BATAL:    'border-red-300 bg-red-50 text-red-700',
+}
+
+// Status pembayaran: dibedakan tegas (lunas vs belum) lewat warna + label + ikon.
+const PILL_BAYAR: Record<string, string> = {
+  LUNAS:       'border-emerald-700 bg-emerald-700 text-white',
+  ON_PROGRESS: 'border-emas bg-emas text-maroon',
+  BELUM_BAYAR: 'border-brand/50 bg-white text-brand',
+}
+
+const LABEL_BAYAR: Record<string, string> = {
+  LUNAS: 'Lunas',
+  ON_PROGRESS: 'Belum lunas',
+  BELUM_BAYAR: 'Belum bayar',
+}
+
+// Strip kiri kartu = status bayar, agar lunas/belum terlihat tanpa membaca.
+const ACCENT_BAYAR: Record<string, string> = {
+  LUNAS:       'bg-emerald-600',
+  ON_PROGRESS: 'bg-emas',
+  BELUM_BAYAR: 'bg-brand',
+}
+
+// Ring kartu ikut status bayar supaya warna menutup seluruh tepi, bukan hanya strip kiri.
+const RING_BAYAR: Record<string, string> = {
+  LUNAS:       'ring-emerald-600',
+  ON_PROGRESS: 'ring-emas',
+  BELUM_BAYAR: 'ring-brand/50',
 }
 
 // Warna aksen tipis di atas kartu (selaras dengan kartu Closing).
 const ACCENT_ORDER: Record<string, string> = {
-  PENDING:  'bg-[#c2185b]',
-  DIPROSES: 'bg-[#e8b10c]',
-  SELESAI:  'bg-[#34eb3d]',
+  PENDING:  'bg-brand',
+  DIPROSES: 'bg-emas',
+  SELESAI:  'bg-hijau',
   BATAL:    'bg-red-500',
 }
 
 // Badge jatuh tempo (datar, formal — sama seperti kartu Closing).
 const PILL_TENGGAT: Record<string, string> = {
-  now:  'border-[#e8b10c] bg-[#e8b10c] text-[#4a0f30]',
+  now:  'border-emas bg-emas text-maroon',
   late: 'border-red-500 bg-red-500 text-white',
-  soon: 'border-[#e8b10c]/70 bg-[#e8b10c]/15 text-[#4a0f30]',
+  soon: 'border-emas/70 bg-emas/15 text-maroon',
   none: 'border-input bg-muted text-muted-foreground',
 }
 
@@ -131,6 +168,9 @@ export default function DaftarOrders({
   riwayat = {},
   canPay = false,
   canMakeVa = false,
+  canPo = false,
+  namaCloser = {},
+  anak = {},
 }: {
   initialOrders: OrderRow[]
   editable?: boolean
@@ -139,6 +179,9 @@ export default function DaftarOrders({
   riwayat?: Record<string, PembayaranRow[]>
   canPay?: boolean
   canMakeVa?: boolean
+  canPo?: boolean
+  namaCloser?: Record<string, string>
+  anak?: Record<string, SuratAnak[]>
 }) {
   const router = useRouter()
   const [prevInitial, setPrevInitial] = useState(initialOrders)
@@ -150,11 +193,16 @@ export default function DaftarOrders({
     setPrevInitial(initialOrders)
     setOrders(initialOrders.map((o) => ({ ...o, order_lines: o.order_lines ?? [] })))
   }
-  const [open, setOpen] = useState<string | null>(null)
+  const [open, setOpen] = useState<number | null>(null)
+  const [suratId, setSuratId] = useState<number | null>(null)
+  const [po, setPo] = useState<{ orderId: number; data: PoData } | null>(null)
+  const [poLoading, setPoLoading] = useState<number | null>(null)
+  const [poMasak, setPoMasak] = useState<{ orderId: number; data: PoData } | null>(null)
+  const [poMasakLoading, setPoMasakLoading] = useState<number | null>(null)
   const [filter, setFilter] = useState('semua')
   const [sort, setSort] = useState<'kirim' | 'baru'>('kirim')
-  const [openStatus, setOpenStatus] = useState<string | null>(null)
-  const [saving, setSaving] = useState<string | null>(null)
+  const [openStatus, setOpenStatus] = useState<number | null>(null)
+  const [saving, setSaving] = useState<number | null>(null)
   const [error, setError] = useState<string | null>(null)
 
   const counts = useMemo(() => {
@@ -182,7 +230,9 @@ export default function DaftarOrders({
     return r
   }, [orders, filter, sort])
 
-  async function ubahStatus(id: string, to: string) {
+  const surat = suratId ? (orders.find((o) => o.id_pesanan === suratId) ?? null) : null
+
+  async function ubahStatus(id: number, to: string) {
     setSaving(id)
     setError(null)
     try {
@@ -209,13 +259,13 @@ export default function DaftarOrders({
     <div className="mx-auto w-full max-w-[1600px] space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">
-          <p className="text-[11px] font-semibold tracking-[0.2em] text-[#c2185b] uppercase">
+          <p className="text-[11px] font-semibold tracking-[0.2em] text-brand uppercase">
             Operasional
           </p>
-          <h1 className="mt-1 font-heading text-4xl font-semibold tracking-[-0.03em] text-[#4a0f30]">
+          <h1 className="mt-1 font-heading text-4xl font-semibold tracking-[-0.03em] text-maroon">
             Pesanan
           </h1>
-          <span aria-hidden className="mt-2 block h-1 w-12 rounded-full bg-gradient-to-r from-[#c2185b] to-[#e8b10c]" />
+          <span aria-hidden className="mt-2 block h-1 w-12 rounded-full bg-gradient-to-r from-brand to-emas" />
           <p className="mt-3 text-sm text-muted-foreground">
             {counts.total} pesanan
             {counts.terlambat > 0 && (
@@ -231,7 +281,7 @@ export default function DaftarOrders({
             id="urut"
             value={sort}
             onChange={(e) => setSort(e.target.value as 'kirim' | 'baru')}
-            className="h-9 rounded-lg border border-input bg-transparent px-2 text-[15px] focus-visible:ring-2 focus-visible:ring-[#e8b10c] focus-visible:outline-none"
+            className="h-9 rounded-lg border border-input bg-transparent px-2 text-[15px] focus-visible:ring-2 focus-visible:ring-emas focus-visible:outline-none"
           >
             <option value="kirim">Kirim terdekat</option>
             <option value="baru">Terbaru</option>
@@ -253,11 +303,11 @@ export default function DaftarOrders({
               type="button"
               onClick={() => setFilter(s)}
               aria-pressed={filter === s}
-              className={`inline-flex h-9 items-center gap-1.5 rounded-full border px-3 text-[15px] tabular-nums focus-visible:ring-2 focus-visible:ring-[#e8b10c] focus-visible:outline-none ${
+              className={`inline-flex h-9 items-center gap-1.5 rounded-full border px-3 text-[15px] tabular-nums focus-visible:ring-2 focus-visible:ring-emas focus-visible:outline-none ${
                 filter === s
                   ? isLate
                     ? 'border-red-500 bg-red-500 font-semibold text-white'
-                    : 'border-[#c2185b] bg-[#c2185b] font-semibold text-white'
+                    : 'border-brand bg-brand font-semibold text-white'
                   : isLate
                     ? 'border-red-300 text-red-600 hover:bg-red-50'
                     : 'border-input hover:bg-muted'
@@ -282,7 +332,7 @@ export default function DaftarOrders({
           {rows.map((o) => {
             const status = o.status ?? 'PENDING'
             const isOpen = open === o.id_pesanan
-            const email = o.customer_email ?? o.closing?.email_customer ?? null
+            const email = o.closing?.email_customer ?? null
             const opsi = ORDER_STATUS.filter((s) => s !== status)
             const lines = o.order_lines ?? []
             const utama = lines.find((li) => li.kategori === 'PAKET')
@@ -290,6 +340,15 @@ export default function DaftarOrders({
             const ekor = ekorOf(lines)
             const tg = tenggatLabel(o.waktu_kirim)
             const final = NONAKTIF.includes(status)
+            const tag = tagihan[o.id_pesanan]
+            const lunas = tag?.statusBayar === 'LUNAS' || (tag != null && tag.sisaBayar <= 0)
+            const bayar = lunas
+              ? 'LUNAS'
+              : tag?.statusBayar === 'ON_PROGRESS'
+                ? 'ON_PROGRESS'
+                : 'BELUM_BAYAR'
+            const sisa = tag ? tag.sisaBayar : Number(o.harga_final) || 0
+            const terbayar = tag?.totalTerbayar ?? 0
             const subPaket = lines
               .filter((li) => li.kategori === 'PAKET')
               .reduce((s, li) => s + Number(li.qty) * Number(li.harga_satuan), 0)
@@ -310,10 +369,30 @@ export default function DaftarOrders({
             const keluar = [...keluarMap.values()]
             const late = terlambat(o)
             const statusOpen = openStatus === o.id_pesanan
-            return (
+  async function bukaPo(jenis: 'hewan' | 'masak', id: number) {
+    const setLoading = jenis === 'hewan' ? setPoLoading : setPoMasakLoading
+    setLoading(id)
+    setError(null)
+    try {
+      const res = await fetch(`/api/orders/${id}/po-${jenis}`)
+      const json = await res.json().catch(() => ({}))
+      if (!res.ok) {
+        setError(json?.error ?? `Gagal memuat PO ${jenis}`)
+        return
+      }
+      const data = (json.po ?? json.preview) as PoData
+      if (jenis === 'hewan') setPo({ orderId: id, data })
+      else setPoMasak({ orderId: id, data })
+    } finally {
+      setLoading(null)
+    }
+  }
+
+  return (
               <li key={o.id_pesanan}>
-                <Card className={`relative overflow-hidden py-0 ${late ? 'ring-1 ring-red-500' : ''}`}>
+                <Card className={`relative overflow-hidden py-0 ${late ? 'ring-red-500' : RING_BAYAR[bayar]}`}>
                   <span aria-hidden className={`absolute inset-x-0 top-0 h-0.5 ${ACCENT_ORDER[status] ?? 'bg-muted'}`} />
+                  <span aria-hidden className={`absolute inset-y-0 left-0 w-1 ${ACCENT_BAYAR[bayar]}`} />
                   <CardContent className="p-4 sm:p-5">
                     <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-4">
                       <div className="min-w-0 flex-1 basis-64">
@@ -324,11 +403,10 @@ export default function DaftarOrders({
                           <span className={`inline-block rounded border px-2 py-0.5 text-xs font-bold tracking-widest uppercase ${PILL_ORDER[status] ?? ''}`}>
                             {status}
                           </span>
-                          {tagihan[o.id_pesanan]?.statusBayar === 'LUNAS' && (
-                            <span className="inline-block rounded border border-[#34eb3d]/70 bg-[#34eb3d]/15 px-2 py-0.5 text-xs font-bold tracking-widest uppercase">
-                              Lunas
-                            </span>
-                          )}
+                          <span className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 text-xs font-bold tracking-widest uppercase ${PILL_BAYAR[bayar]}`}>
+                            {lunas && <Check className="size-3" aria-hidden />}
+                            {LABEL_BAYAR[bayar]}
+                          </span>
                           {!final && (
                             <span className={`inline-block rounded border px-2 py-0.5 text-xs font-bold tracking-widest uppercase ${PILL_TENGGAT[tg.tone]}`}>
                               {tg.text}
@@ -336,7 +414,7 @@ export default function DaftarOrders({
                           )}
                         </div>
                         <p className="mt-1 text-[15px] text-muted-foreground tabular-nums">
-                          {utama ? `${utama.nama_paket} × ${utama.qty}` : 'tanpa paket utama'}
+                          {utama ? `${utama.nama_item} × ${utama.qty}` : 'tanpa paket utama'}
                           {nAddon > 0 && ` + ${nAddon} add-on`}
                           {ekor > 0 && ` · ${ekor} ekor`}
                         </p>
@@ -369,10 +447,50 @@ export default function DaftarOrders({
                       </div>
                       <div className="shrink-0 text-right">
                         <span className="text-xs tracking-wide text-muted-foreground uppercase">Total</span>
-                        <div className="text-2xl font-semibold text-[#c2185b] tabular-nums">{fmtRp(o.harga_final)}</div>
+                        <div className="text-2xl font-semibold text-brand tabular-nums">{fmtRp(o.harga_final)}</div>
+                        <p className={`mt-0.5 text-xs font-semibold tabular-nums ${lunas ? 'text-emerald-700' : 'text-red-600'}`}>
+                          {lunas
+                            ? 'Terbayar penuh'
+                            : terbayar > 0
+                              ? `Sisa ${fmtRp(sisa)}`
+                              : 'Belum ada pembayaran'}
+                        </p>
                       </div>
                     </div>
                     <div className="mt-4 flex flex-wrap items-center justify-end gap-2 border-t border-dashed pt-3">
+                      <button
+                        type="button"
+                        onClick={() => setSuratId(o.id_pesanan)}
+                        aria-label={`Buka surat detail order ${o.closing?.nama_customer ?? ''}`}
+                        className="inline-flex min-h-9 items-center justify-center gap-1.5 rounded-lg border border-input px-3 text-[15px] font-medium hover:bg-muted focus-visible:ring-2 focus-visible:ring-emas focus-visible:outline-none"
+                      >
+                        <Download className="size-4" aria-hidden />
+                        Surat
+                      </button>
+                      {canPo && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => bukaPo('hewan', o.id_pesanan)}
+                            disabled={poLoading === o.id_pesanan}
+                            aria-label={`Buka PO hewan order ${o.closing?.nama_customer ?? ''}`}
+                            className="inline-flex min-h-9 items-center justify-center gap-1.5 rounded-lg border border-input px-3 text-[15px] font-medium hover:bg-muted focus-visible:ring-2 focus-visible:ring-emas focus-visible:outline-none disabled:opacity-50"
+                          >
+                            <Truck className="size-4" aria-hidden />
+                            {poLoading === o.id_pesanan ? 'Memuat…' : 'PO Hewan'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => bukaPo('masak', o.id_pesanan)}
+                            disabled={poMasakLoading === o.id_pesanan}
+                            aria-label={`Buka PO masak order ${o.closing?.nama_customer ?? ''}`}
+                            className="inline-flex min-h-9 items-center justify-center gap-1.5 rounded-lg border border-input px-3 text-[15px] font-medium hover:bg-muted focus-visible:ring-2 focus-visible:ring-emas focus-visible:outline-none disabled:opacity-50"
+                          >
+                            <ChefHat className="size-4" aria-hidden />
+                            {poMasakLoading === o.id_pesanan ? 'Memuat…' : 'PO Masak'}
+                          </button>
+                        </>
+                      )}
                       <button
                         type="button"
                         onClick={() => {
@@ -381,7 +499,7 @@ export default function DaftarOrders({
                         }}
                         aria-expanded={isOpen}
                         aria-label={isOpen ? `Tutup rincian ${o.closing?.nama_customer ?? ''}` : `Buka rincian ${o.closing?.nama_customer ?? ''}`}
-                        className="inline-flex min-h-9 items-center justify-center gap-1.5 rounded-lg border border-[#e8b10c]/60 px-3 text-[15px] font-medium text-[#4a0f30] hover:bg-[#e8b10c]/10 focus-visible:ring-2 focus-visible:ring-[#e8b10c] focus-visible:outline-none"
+                        className="inline-flex min-h-9 items-center justify-center gap-1.5 rounded-lg border border-emas/60 px-3 text-[15px] font-medium text-maroon hover:bg-emas/10 focus-visible:ring-2 focus-visible:ring-emas focus-visible:outline-none"
                       >
                         Rincian
                         <span className="tabular-nums">{(o.order_lines ?? []).length}</span>
@@ -390,7 +508,7 @@ export default function DaftarOrders({
                       {editable && status !== 'BATAL' && (
                         <Link
                           href={`/orders/${o.id_pesanan}/ubah`}
-                          className="inline-flex min-h-9 items-center justify-center gap-1 rounded-lg border border-input px-3 text-[15px] font-medium hover:bg-muted focus-visible:ring-2 focus-visible:ring-[#e8b10c] focus-visible:outline-none"
+                          className="inline-flex min-h-9 items-center justify-center gap-1 rounded-lg border border-input px-3 text-[15px] font-medium hover:bg-muted focus-visible:ring-2 focus-visible:ring-emas focus-visible:outline-none"
                         >
                           Ubah pesanan
                         </Link>
@@ -401,7 +519,7 @@ export default function DaftarOrders({
                           onClick={() => setOpenStatus(statusOpen ? null : o.id_pesanan)}
                           aria-expanded={statusOpen}
                           aria-label={`Ubah status pesanan ${o.closing?.nama_customer ?? ''}`}
-                          className="inline-flex min-h-9 items-center justify-center gap-1.5 rounded-full bg-[#e8b10c] px-4 text-[15px] font-bold text-[#4a0f30] hover:bg-[#f5c234] focus-visible:ring-2 focus-visible:ring-[#e8b10c] focus-visible:outline-none"
+                          className="inline-flex min-h-9 items-center justify-center gap-1.5 rounded-full bg-emas px-4 text-[15px] font-bold text-maroon hover:bg-emas-hover focus-visible:ring-2 focus-visible:ring-emas focus-visible:outline-none"
                         >
                           Ubah status
                           {statusOpen ? <ChevronUp className="size-4" /> : <ChevronDown className="size-4" />}
@@ -416,7 +534,7 @@ export default function DaftarOrders({
                             type="button"
                             disabled={saving === o.id_pesanan}
                             onClick={() => ubahStatus(o.id_pesanan, s)}
-                            className="inline-flex h-9 items-center rounded-lg border border-input bg-background px-3 text-[15px] font-medium hover:bg-[#e8b10c]/10 focus-visible:ring-2 focus-visible:ring-[#e8b10c] focus-visible:outline-none disabled:opacity-50"
+                            className="inline-flex h-9 items-center rounded-lg border border-input bg-background px-3 text-[15px] font-medium hover:bg-emas/10 focus-visible:ring-2 focus-visible:ring-emas focus-visible:outline-none disabled:opacity-50"
                           >
                             {saving === o.id_pesanan ? '…' : s}
                           </button>
@@ -446,24 +564,26 @@ export default function DaftarOrders({
                             <section className="overflow-hidden rounded-xl border">
                               <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-muted/30 px-4 py-2.5">
                                 <div>
-                                  <h3 className="text-sm font-semibold text-[#4a0f30]">Rincian pesanan</h3>
+                                  <h3 className="text-sm font-semibold text-maroon">Rincian pesanan</h3>
                                   <p className="text-xs text-muted-foreground">
                                     {lines.length} baris · {nAddon} add-on
                                   </p>
                                 </div>
-                                <span className="rounded-full bg-[#c2185b]/10 px-2.5 py-1 text-xs font-semibold text-[#c2185b]">
+                                <span className="rounded-full bg-brand/10 px-2.5 py-1 text-xs font-semibold text-brand">
                                   {lines.length} item
                                 </span>
                               </div>
                               {lines.length ? (
                                 <div className="overflow-x-auto">
-                                  <table className="w-full min-w-[640px] text-sm">
+                                  <table className="w-full min-w-[820px] text-sm">
                                     <thead>
                                       <tr className="border-b bg-muted/40 text-left text-[11px] tracking-widest text-muted-foreground uppercase">
                                         <th scope="col" className="px-4 py-2 font-medium">Item</th>
                                         <th scope="col" className="px-3 py-2 text-right font-medium">Qty</th>
                                         <th scope="col" className="px-3 py-2 text-right font-medium">Harga</th>
+                                        <th scope="col" className="px-3 py-2 text-right font-medium">HPP Satuan</th>
                                         <th scope="col" className="px-4 py-2 text-right font-medium">Jumlah</th>
+                                        <th scope="col" className="px-4 py-2 text-right font-medium">Total HPP</th>
                                       </tr>
                                     </thead>
                                     <tbody className="divide-y divide-dashed">
@@ -471,7 +591,7 @@ export default function DaftarOrders({
                                         <tr key={li.id_baris} className="align-top hover:bg-muted/30">
                                           <td className="px-4 py-3">
                                             <div className="flex flex-wrap items-center gap-1.5">
-                                              <span className="font-medium">{li.nama_paket}</span>
+                                              <span className="font-medium">{li.nama_item}</span>
                                               <span className="rounded border border-input bg-background px-1.5 py-0.5 text-[10px] font-semibold tracking-widest text-muted-foreground uppercase">
                                                 {li.kategori === 'PAKET' ? 'Paket' : 'Add-on'}
                                               </span>
@@ -496,8 +616,14 @@ export default function DaftarOrders({
                                           <td className="px-3 py-3 text-right text-muted-foreground tabular-nums">
                                             {fmtRp(li.harga_satuan)}
                                           </td>
+                                          <td className="px-3 py-3 text-right text-muted-foreground tabular-nums">
+                                            {fmtRp(li.hpp_satuan ?? 0)}
+                                          </td>
                                           <td className="px-4 py-3 text-right font-semibold tabular-nums">
                                             {fmtRp(Number(li.qty) * Number(li.harga_satuan))}
+                                          </td>
+                                          <td className="px-4 py-3 text-right text-muted-foreground tabular-nums">
+                                            {fmtRp(li.hpp_total ?? 0)}
                                           </td>
                                         </tr>
                                       ))}
@@ -523,7 +649,7 @@ export default function DaftarOrders({
                               <section className="rounded-xl border bg-muted/20 p-4">
                                 <div className="flex flex-wrap items-center justify-between gap-2">
                                   <div>
-                                    <h3 className="text-sm font-semibold text-[#4a0f30]">Barang keluar</h3>
+                                    <h3 className="text-sm font-semibold text-maroon">Barang keluar</h3>
                                     <p className="text-xs text-muted-foreground">Inventory yang dipakai untuk pesanan ini.</p>
                                   </div>
                                   <span className="rounded-full bg-background px-2.5 py-1 text-xs font-semibold tabular-nums">
@@ -540,7 +666,7 @@ export default function DaftarOrders({
                                         <p className="truncate text-sm font-medium">{it.nama}</p>
                                         <p className="font-mono text-[11px] text-muted-foreground">{it.sku}</p>
                                       </div>
-                                      <span className="shrink-0 rounded-full bg-[#c2185b]/10 px-2.5 py-1 text-xs font-semibold text-[#c2185b] tabular-nums">
+                                      <span className="shrink-0 rounded-full bg-brand/10 px-2.5 py-1 text-xs font-semibold text-brand tabular-nums">
                                         {fmtNum(it.qty)}
                                       </span>
                                     </li>
@@ -551,8 +677,8 @@ export default function DaftarOrders({
                           </div>
 
                           <aside className="space-y-3">
-                            <section className="rounded-xl border bg-[#4a0f30]/[0.03] p-4">
-                              <h3 className="text-sm font-semibold text-[#4a0f30]">Ringkasan biaya</h3>
+                            <section className="rounded-xl border bg-maroon/3 p-4">
+                              <h3 className="text-sm font-semibold text-maroon">Ringkasan biaya</h3>
                               <dl className="mt-3 space-y-1.5 text-sm tabular-nums">
                                 <div className="flex justify-between gap-2">
                                   <dt className="text-muted-foreground">Subtotal paket</dt>
@@ -570,10 +696,22 @@ export default function DaftarOrders({
                                     <dd>−{fmtRp(diskon)}</dd>
                                   </div>
                                 )}
-                                <div className="flex justify-between gap-2 border-t pt-2 text-base font-semibold text-[#c2185b]">
+                                {terbayar > 0 && (
+                                  <div className="flex justify-between gap-2 text-emerald-700">
+                                    <dt>Terbayar</dt>
+                                    <dd>{fmtRp(terbayar)}</dd>
+                                  </div>
+                                )}
+                                <div className="flex justify-between gap-2 border-t pt-2 text-base font-semibold text-brand">
                                   <dt>Total</dt>
                                   <dd>{fmtRp(o.harga_final)}</dd>
                                 </div>
+                                {!lunas && (
+                                  <div className="flex justify-between gap-2 border-t pt-2 font-semibold text-red-600">
+                                    <dt>Sisa bayar</dt>
+                                    <dd>{fmtRp(sisa)}</dd>
+                                  </div>
+                                )}
                               </dl>
                             </section>
                           </aside>
@@ -604,6 +742,37 @@ export default function DaftarOrders({
             <p className="mt-1 text-sm text-muted-foreground">Pesanan dibuat dari menu Closing.</p>
           </CardContent>
         </Card>
+      )}
+
+      {surat && (
+        <SuratOrder
+          order={surat}
+          tagihan={tagihan[surat.id_pesanan]}
+          anak={anak[surat.closing?.id ?? ''] ?? []}
+          closerNama={namaCloser[surat.closer_id] ?? null}
+          onClose={() => setSuratId(null)}
+        />
+      )}
+
+      {po && (
+        <PoDokumen
+          key={po.orderId}
+          orderId={po.orderId}
+          data={po.data}
+          onClose={() => setPo(null)}
+          onSaved={() => router.refresh()}
+        />
+      )}
+
+      {poMasak && (
+        <PoDokumen
+          key={poMasak.orderId}
+          orderId={poMasak.orderId}
+          jenis="masak"
+          data={poMasak.data}
+          onClose={() => setPoMasak(null)}
+          onSaved={() => router.refresh()}
+        />
       )}
     </div>
   )

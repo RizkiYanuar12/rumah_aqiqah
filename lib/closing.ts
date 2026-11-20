@@ -1,14 +1,15 @@
-export const SUMBER_INFORMASI = [
-  'Shopee Food',
-  'Gofood',
-  'Agen',
-  'Instagram',
-  'Twitter',
-  'Facebook',
-  'TikTok',
-  'Google',
-  'Website',
-] as const
+export type SumberInformasiOpt = {
+  id: string
+  sumber_informasi: string
+  kategori_sic: string
+}
+
+export type KemitraanOpt = {
+  id: string
+  id_sumber_informasi: string
+  kode: string
+  nama: string
+}
 
 export const JENIS_CUSTOMER = [
   'Perorangan',
@@ -24,22 +25,14 @@ export const STATUS = ['BARU', 'DIPROSES', 'SELESAI', 'BATAL'] as const
 
 export const NO_HP = /^08\d{8,10}$/
 
-export const KODE_POS = /^\d{5}$/
-
 export const isNoHpValid = (hp: unknown): hp is string =>
   typeof hp === 'string' && NO_HP.test(hp)
 
-export const isKotaValid = (kota: unknown): kota is string =>
-  typeof kota === 'string' && kota.trim().length > 0
-
-export const isKodePosValid = (kodePos: unknown): kodePos is string =>
-  typeof kodePos === 'string' && KODE_POS.test(kodePos.trim())
-
 export const ORDER_LINES_SELECT =
-  'id_baris,nama_paket,kategori,qty,harga_satuan,order_olahan(nama_olahan,kategori),paket(tipe,anak,porsi,jenis,jumlah_hewan)'
+  'id_baris,nama_item,kategori,qty,harga_satuan,order_olahan(nama_olahan,kategori),paket(tipe,anak,porsi,jenis,jumlah_hewan)'
 
 export const CLOSING_ORDERS_SELECT =
-  `id_pesanan,status,tipe_pembayaran,metode_pembayaran,harga_final,qty_paket,waktu_kirim,waktu_tiba,tanggal_transaksi,created_at,customer_email,order_lines(${ORDER_LINES_SELECT})`
+  `id_pesanan,status,tipe_pembayaran,metode_pembayaran,harga_final,qty,waktu_kirim,waktu_tiba,tanggal_transaksi,created_at,order_lines(${ORDER_LINES_SELECT})`
 
 // ada yang jalan → DIPROSES; semua selesai → SELESAI; semua batal → BATAL.
 export function statusClosing(

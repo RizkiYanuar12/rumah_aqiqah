@@ -1,8 +1,15 @@
 // Tipe bersama pembayaran. Dipisah dari lib/payments/pembayaran.ts karena file itu
 // 'server-only' -> tidak boleh diimpor komponen client.
 export const VA_BANKS = [
-    { code: 'CENA', label: 'BCA' },
+    { code: 'BNIA', label: 'CIMB Niaga' },
+    { code: 'BDIN', label: 'Danamon' },
+    { code: 'BBBA', label: 'Permata' },
+    { code: 'HNBN', label: 'Hana' },
+    { code: 'BRIN', label: 'BRI' },
+    { code: 'BNIN', label: 'BNI' },
     { code: 'BMRI', label: 'Mandiri' },
+    { code: 'CENA', label: 'BCA' },
+    { code: 'IBBK', label: 'Maybank' },
 ] as const
 
 export type VaBank = (typeof VA_BANKS)[number]['code']
@@ -69,7 +76,7 @@ export type HasilVa =
 
 export type NicepayResult<T> =
    | { ok: true, data: T }
-   | { ok: false; error: string; status: number, code?: string }
+   | { ok: false; error: string; status: number, code?: string, raw?: Record<string, unknown> }
 
 export type VaInput = {
     referenceNo: string
@@ -83,7 +90,6 @@ export type VaInput = {
         address: string;
         city: string;
         state: string;
-        postalCode: string;
     }
 }
 

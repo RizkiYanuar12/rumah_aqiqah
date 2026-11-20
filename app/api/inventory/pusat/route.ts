@@ -29,14 +29,45 @@ export async function GET() {
 }
 
 // POST /api/inventory/pusat — catat barang masuk supplier (inventory saja).
+// Body tunggal {nama_barang,...} atau batch {items:[...]} untuk satu faktur.
 export async function POST(req: Request) {
   const auth = await requireApiRole(['inventory'])
   if ('error' in auth) return NextResponse.json({ error: auth.error }, { status: auth.status })
 
   const body = await req.json().catch(() => null)
+  const admin = createAdminClient()
+
+  if (Array.isArray(body?.items)) {
+    if (!body.items.length) return NextResponse.json({ error: 'Tidak ada baris barang masuk' }, { status: 400 })
+    if (body.items.length > 100) {
+      return NextResponse.json({ error: 'Maksimal 100 baris per faktur' }, { status: 400 })
+    }
+    // ponytail: per baris, bukan satu transaksi — kegagalan tengah batch tidak
+    // membatalkan baris sebelumnya. Bungkus RPC dalam satu transaksi bila perlu.
+    const sukses: { nama: string; sku: string; baru: boolean }[] = []
+    const gagal: { baris: number; nama: string; error: string }[] = []
+    for (const [i, it] of body.items.entries()) {
+      const qty = it?.qty == null || it.qty === '' ? null : Number(it.qty)
+      const harga = it?.harga_beli == null || it.harga_beli === '' ? null : Number(it.harga_beli)
+      const hasil = await catatMasuk(admin, {
+        nama_barang: String(it?.nama_barang ?? ''),
+        qty,
+        harga_beli: harga,
+        satuan: it?.satuan ? String(it.satuan) : null,
+        tanggal_exp: it?.tanggal_exp ? String(it.tanggal_exp) : null,
+      })
+      if (hasil.ok) sukses.push({ nama: String(it?.nama_barang ?? ''), sku: hasil.sku, baru: hasil.baru })
+      else gagal.push({ baris: i + 1, nama: String(it?.nama_barang ?? ''), error: hasil.error })
+    }
+    if (!sukses.length) {
+      return NextResponse.json({ error: gagal[0]?.error ?? 'Gagal catat barang masuk', gagal }, { status: 400 })
+    }
+    return NextResponse.json({ ok: true, sukses, gagal }, { status: 201 })
+  }
+
   const rawQty = body?.qty
   const rawHarga = body?.harga_beli
-  const result = await catatMasuk(await createAdminClient(), {
+  const result = await catatMasuk(admin, {
     nama_barang: String(body?.nama_barang ?? ''),
     qty: rawQty == null || rawQty === '' ? null : Number(rawQty),
     harga_beli: rawHarga == null || rawHarga === '' ? null : Number(rawHarga),
@@ -62,6 +93,7 @@ export async function PATCH(req: Request) {
       nama_barang: String(body?.nama_barang ?? ''),
       kategori: body?.kategori == null ? null : String(body.kategori),
       satuan: body?.satuan == null ? null : String(body.satuan),
+      basis: body?.basis == null ? null : String(body.basis),
       stock: body?.stock == null || body.stock === '' ? null : Number(body.stock),
       hpp_average:
         body?.hpp_average == null || body.hpp_average === '' ? null : Number(body.hpp_average),

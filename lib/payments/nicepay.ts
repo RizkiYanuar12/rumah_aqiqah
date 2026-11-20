@@ -33,7 +33,7 @@ export function parseNotifikasi(body: Record<string, unknown>): NotifikasiVa {
     const amtText = pick(body, 'amt') || pick((body.paidAmount as Record<string, unknown>) ?? {}, 'value')
     return {
         tXid: pick(body, 'tXid', 'txid', 'paymentRequestId'),
-        referenceNo: pick(body, 'referenceNo', 'referenceno'),
+        referenceNo: pick(body, 'referenceno', 'referenceNo'),
         vacctNo: pick(body, 'vacctNo', 'vacctno', 'virtualAccountNo'),
         amt: Number(amtText) || 0,
         amtText,
@@ -64,7 +64,13 @@ async function callApi(
     }
     const resultCd =  String(res.resultCd ?? '')
     if (!okCodes.includes(resultCd)) {
-        return { ok: false, error: String(res.resultMsg ?? 'Permintaan NICEPAY DITOLAK'), status: 502, code:resultCd || 'UNKNOWN'}
+        console.error('NICEPAY request ditolak', {
+            endpoint: endPoint,
+            resultCd: resultCd || 'UNKNOWN',
+            resultMsg: String(res.resultMsg ?? 'Permintaan NICEPAY ditolak'),
+            raw: res,
+        })
+        return { ok: false, error: String(res.resultMsg ?? 'Permintaan NICEPAY DITOLAK'), status: 502, code:resultCd || 'UNKNOWN', raw: res}
     }
     return {ok: true, data: res}
 }
@@ -95,13 +101,13 @@ export async function buatVa(input: VaInput): Promise<NicepayResult<VaResponse>>
         billingAddr: c.address.slice(0, 100),
         billingCity: c.city.slice(0, 50),
         billingState: c.state.slice(0, 50),
-        billingPostCd: c.postalCode.slice(0, 10),
+        billingPostCd: '12870',
         billingCountry: "Indonesia",
         dbProcessUrl: process.env.NICEPAY_DB_PROCESS_URL,
         bankCd: input.bankCd,
         vacctValidDt,
         vacctValidTm: '235959',
-    }, '/direct/v2/registration')
+    }, '/redirect/v2/registration')
 
     if (!hasil.ok) return hasil
     const d = hasil.data

@@ -18,6 +18,13 @@
   --color-sidebar-foreground: var(--sidebar-foreground);
   --color-sidebar: var(--sidebar);
   --color-chart-5: var(--chart-5);
+  --color-brand: var(--brand);
+  --color-brand-hover: var(--brand-hover);
+  --color-maroon: var(--maroon);
+  --color-maroon-hover: var(--maroon-hover);
+  --color-emas: var(--emas);
+  --color-emas-hover: var(--emas-hover);
+  --color-hijau: var(--hijau);
   --color-chart-4: var(--chart-4);
   --color-chart-3: var(--chart-3);
   --color-chart-2: var(--chart-2);
@@ -72,6 +79,13 @@
   --chart-4: oklch(0.371 0 0);
   --chart-5: oklch(0.269 0 0);
   --radius: 0.625rem;
+  --brand: #c2185b;
+  --brand-hover: #a3144c;
+  --maroon: #4a0f30;
+  --maroon-hover: #5c1440;
+  --emas: #e8b10c;
+  --emas-hover: #f5c234;
+  --hijau: #34eb3d;
   --sidebar: oklch(0.985 0 0);
   --sidebar-foreground: oklch(0.145 0 0);
   --sidebar-primary: oklch(0.205 0 0);
@@ -123,7 +137,52 @@
   body {
     @apply bg-background text-foreground;
   }
+  button:not(:disabled),
+  [role='button']:not([aria-disabled='true']),
+  summary {
+    cursor: pointer;
+  }
   html {
     @apply font-sans;
+  }
+}
+
+/* Cetak surat: hanya lembar [data-surat] yang tampil (Unduh PDF = print browser). */
+@media print {
+  @page {
+    size: A4;
+    margin: 12mm;
+  }
+  body * {
+    visibility: hidden;
+  }
+  [data-surat],
+  [data-surat] *,
+  [data-po-hewan],
+  [data-po-hewan] *,
+  [data-po-masak],
+  [data-po-masak] * {
+    visibility: visible;
+  }
+  [data-surat],
+  [data-po-hewan],
+  [data-po-masak] {
+    position: absolute;
+    top: 0;
+    left: 0;
+    margin: 0;
+    width: 100%;
+    max-width: none;
+    max-height: none;
+    overflow: visible;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+    background: #fff;
+  }
+  [data-surat] .no-print,
+  [data-po-hewan] .no-print,
+  [data-po-masak] .no-print {
+    display: none;
   }
 }

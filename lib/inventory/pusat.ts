@@ -109,6 +109,7 @@ export async function ubahBarangLokasi(
     nama_barang: string
     kategori?: string | null
     satuan?: string | null
+    basis?: string | null
     stock: number | null
     hpp_average: number | null
     min_stock: number | null
@@ -119,6 +120,7 @@ export async function ubahBarangLokasi(
   const nama = input.nama_barang?.trim() ?? ''
   if (!sku) return fail('SKU wajib diisi')
   if (!nama) return fail('Nama barang wajib diisi')
+  const basis = input.basis && ['PORSI', 'ANAK', 'PAKET'].includes(input.basis) ? input.basis : null
 
   const stock = input.stock == null ? NaN : Number(input.stock)
   if (!Number.isFinite(stock) || stock < 0) return fail('Stok harus angka ≥ 0')
@@ -144,6 +146,7 @@ export async function ubahBarangLokasi(
       nama_barang: nama,
       kategori: input.kategori?.trim() || null,
       satuan: input.satuan?.trim() || null,
+      ...(basis ? { basis } : {}),
     })
     .eq('sku', sku)
   if (eInv) return fail(eInv.message, 500)

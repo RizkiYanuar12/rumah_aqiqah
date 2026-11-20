@@ -33,7 +33,7 @@ export default function LoginPage(){
     }
 
     return (
-        <div className="relative flex min-h-dvh flex-col overflow-hidden bg-[#4a0f30] text-white">
+        <div className="relative flex min-h-dvh flex-col overflow-hidden bg-maroon text-white">
             <header className="z-10 flex items-center justify-between px-6 pt-5 sm:px-10">
                 <div className="flex h-9 items-center gap-2">
                     {logoOk ? (
@@ -48,7 +48,7 @@ export default function LoginPage(){
                         />
                     ) : (
                         <span className="text-lg font-bold tracking-tight">
-                            rumah<span className="text-[#e8b10c]">aqiqah</span>
+                            rumah<span className="text-emas">aqiqah</span>
                         </span>
                     )}
                 </div>
@@ -74,7 +74,7 @@ export default function LoginPage(){
                         <div
                             aria-hidden
                             className="flex h-20 w-20 items-center justify-center rounded-3xl text-3xl font-bold text-white"
-                            style={{ background: 'linear-gradient(135deg, #c2185b 30%, #e8b10c 130%)' }}
+                            style={{ background: 'linear-gradient(135deg, var(--brand) 30%, var(--emas) 130%)' }}
                         >
                             RA
                         </div>
@@ -89,7 +89,7 @@ export default function LoginPage(){
                     {error && (
                         <p
                             role="alert"
-                            className="flex items-start gap-2 rounded-2xl border border-[#e8b10c]/40 bg-black/30 px-4 py-2.5 text-sm text-[#f5d67b]"
+                            className="flex items-start gap-2 rounded-2xl border border-emas/40 bg-black/30 px-4 py-2.5 text-sm text-[#f5d67b]"
                         >
                             <TriangleAlert className="mt-0.5 size-4 shrink-0" />
                             {error}
@@ -104,7 +104,7 @@ export default function LoginPage(){
                         onChange={(e) => setEmail(e.target.value)}
                         placeholder="Email"
                         required
-                        className="h-11 w-full rounded-full bg-white/10 px-5 text-sm text-white outline-none placeholder:text-white/50 focus-visible:ring-2 focus-visible:ring-[#e8b10c]"
+                        className="h-11 w-full rounded-full bg-white/10 px-5 text-sm text-white outline-none placeholder:text-white/50 focus-visible:ring-2 focus-visible:ring-emas"
                     />
                     <div className="relative">
                         <label htmlFor="password" className="sr-only">Kata sandi</label>
@@ -116,7 +116,7 @@ export default function LoginPage(){
                             onChange={(e) => setPassword(e.target.value)}
                             placeholder="Kata sandi"
                             required
-                            className="h-11 w-full rounded-full bg-white/10 px-5 pr-12 text-sm text-white outline-none placeholder:text-white/50 focus-visible:ring-2 focus-visible:ring-[#e8b10c]"
+                            className="h-11 w-full rounded-full bg-white/10 px-5 pr-12 text-sm text-white outline-none placeholder:text-white/50 focus-visible:ring-2 focus-visible:ring-emas"
                         />
                         <button
                             type="button"
@@ -131,7 +131,7 @@ export default function LoginPage(){
                     <button
                         type="submit"
                         disabled={loading}
-                        className="mt-1 flex h-11 w-full items-center justify-center gap-2 rounded-full bg-[#e8b10c] text-sm font-bold text-[#4a0f30] transition hover:bg-[#f5c234] disabled:opacity-60"
+                        className="mt-1 flex h-11 w-full items-center justify-center gap-2 rounded-full bg-emas text-sm font-bold text-maroon transition hover:bg-emas-hover disabled:opacity-60"
                     >
                         {loading && <Loader2 className="size-4 animate-spin" />}
                         {loading ? 'Membuka sistem…' : 'Masuk'}
@@ -146,12 +146,12 @@ export default function LoginPage(){
                 preserveAspectRatio="none"
                 className="pointer-events-none absolute inset-x-0 bottom-0 h-44 w-full sm:h-56"
             >
-                <path d="M0,120 C240,60 480,180 720,130 C960,80 1200,150 1440,100 L1440,220 L0,220 Z" fill="#c2185b" opacity="0.25" />
-                <path d="M0,150 C260,100 520,190 780,150 C1040,110 1240,170 1440,140 L1440,220 L0,220 Z" fill="#e8b10c" opacity="0.22" />
+                <path d="M0,120 C240,60 480,180 720,130 C960,80 1200,150 1440,100 L1440,220 L0,220 Z" fill="var(--brand)" opacity="0.25" />
+                <path d="M0,150 C260,100 520,190 780,150 C1040,110 1240,170 1440,140 L1440,220 L0,220 Z" fill="var(--emas)" opacity="0.22" />
                 <path d="M0,180 C280,140 560,200 820,175 C1080,150 1260,185 1440,170 L1440,220 L0,220 Z" fill="#f7f1e6" />
             </svg>
 
-            <footer className="z-10 flex items-end justify-between px-6 pb-5 text-[#4a0f30] sm:px-10">
+            <footer className="z-10 flex items-end justify-between px-6 pb-5 text-maroon sm:px-10">
                 <span className="text-sm font-semibold">↗ Rumah Aqiqah</span>
                 <span className="hidden text-[11px] opacity-60 sm:block">RAMS · Sistem internal</span>
                 <span className="text-[11px] opacity-60">Butuh bantuan? Hubungi admin</span>

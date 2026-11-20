@@ -1,6 +1,12 @@
+import type { HppOverrideIn } from '../hpp-types'
+
 export type AddonIn = { id_paket: string; qty: number }
 
 export type InventoryIn = { sku: string; qty: number; harga: number }
+
+export type KomponenCustomIn = { hpp_components_id: string; qty: number }
+
+export type { HppOverrideIn }
 
 export type RincianIn = {
   paket_id: string
@@ -9,18 +15,29 @@ export type RincianIn = {
   olahan_jeroan: string
   addons: AddonIn[]
   inventory: InventoryIn[]
+  hpp_overrides?: HppOverrideIn[]
+  // Rute B: komponen pilihan user untuk grup alternatif (HEWAN-*, NGEMIX).
+  // Kosong/absen = komposisi default (Betina / Ngemix Telur).
+  pilihan_komponen?: string[]
+  // Custom: daftar komponen eksplisit pengganti komposisi paket + jumlah porsi.
+  // Non-empty = mode custom penuh (abaikan hpp_overrides/pilihan_komponen).
+  komponen_custom?: KomponenCustomIn[]
+  porsi_custom?: number
   tipe_pembayaran: string
   metode_pembayaran: string
   diskon: number
+  // Jarak antar (km) dari input CSO; > 20 km menambah baris ongkir hewan otomatis.
+  jarak_kirim_hewan?: number | null
+  // Jarak dekorasi (km); > 10 km menambah baris Ongkir Dekorasi (per km kelebihan).
+  jarak_kirim_dekorasi?: number | null
+  // Closing pemilik order: sumber jumlah anak untuk resep basis ANAK.
+  closing_id?: number | null
 }
 
 export type OrderDetailIn = RincianIn & {
   closing_id: number | null
-  nama_customer: string
-  no_hp: string
-  alamat: string
-  customer_email: string | null
   tanggal_transaksi?: string
+  waktu_penyembelihan?: string | null
   waktu_kirim: string
   waktu_tiba: string
   userId: string
@@ -28,21 +45,76 @@ export type OrderDetailIn = RincianIn & {
 }
 
 export type EditRincianIn = RincianIn & {
+  waktu_penyembelihan: string | null
   waktu_kirim: string
   waktu_tiba: string
 }
 
 export type OrderResult =
-  | { ok: true; order_id: string; harga_final: number }
+  | { ok: true; order_id: number; harga_final: number; warnings?: string[] }
   | { ok: false; error: string; status: number }
+
+export type LineComponent = {
+  nama_komponen: string
+  kategori_komponen: string
+  coa_id: string | null
+  qty: number
+  harga_satuan: number
+  hpp_satuan: number
+  hpp_components_id: string | null
+}
 
 // Hasil resolveRincian: rincian yang sudah divalidasi dari DB + total dihitung server.
 export type RincianOk = {
-  paket: { id: string; nama_paket: string; harga: number; porsi: number | null }
-  daging: { id_olahan: string; nama_olahan: string; kategori: string }
-  jeroan: { id_olahan: string; nama_olahan: string; kategori: string }
-  addonRows: { id: string; nama_paket: string; harga: number; qty: number }[]
-  invRows: { sku: string; nama: string; qty: number; harga: number; hpp: number }[]
-  bomRows: { sku: string; qty: number; hpp: number }[]
+  paketMaster: {
+    id: string;
+    nama_paket: string;
+    harga: number;
+    porsi: number | null;
+    tipe: string | null;
+    jenis: string | null
+  }
+
+  olahanDaging: {
+    id_olahan: string;
+    nama_olahan: string;
+    kategori: string;
+  }
+
+  olahanJeroan: {
+    id_olahan: string;
+    nama_olahan: string;
+    kategori: string
+  }
+
+  additionalUpgradeRows: {
+    id: string;
+    nama_produk: string;
+    harga_jual: number;
+    hpp: number;
+    qty: number
+  }[]
+
+  inventoryRows: {
+    sku: string;
+    nama_barang: string;
+    qty: number;
+    harga: number;
+    hpp: number
+  }[]
+
+  paketBomRows: {
+    sku: string;
+    qty: number;
+    hpp: number
+  }[]
+
+  paketComponents: LineComponent[]
+
+  // Ongkir (hewan / dekorasi); kosong = gratis atau harga belum diset.
+  ongkirLines: LineComponent[]
+
   harga_final: number
+
+  warnings: string[]
 }

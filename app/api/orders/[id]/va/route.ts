@@ -13,13 +13,13 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   const admin = createAdminClient()
   const { data: order, error: eGet } = await admin
     .from('orders')
-    .select('id_pesanan,status,cso_id,id_lokasi')
+    .select('id_pesanan,status,closer_id,id_lokasi')
     .eq('id_pesanan', id)
     .single()
   if (eGet || !order) return NextResponse.json({ error: 'Order tidak ditemukan' }, { status: 404 })
 
   // Scope: SEO hanya order buatannya, CSO hanya order di lokasinya.
-  if (auth.role === 'seo' && order.cso_id !== auth.userId) {
+  if (auth.role === 'seo' && order.closer_id !== auth.userId) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
   }
   if (auth.role === 'cso' && auth.idLokasi && order.id_lokasi !== auth.idLokasi) {

@@ -4,8 +4,9 @@ import { useRouter } from 'next/navigation'
 import { Card, CardContent, CardHeader } from '@/components/ui/card'
 import OrderForm, { type OrderFormValues } from '../../../closing/_components/order-form'
 import type { BomPaket, OlahanOpt, PaketOpt } from '../../../closing/_components/order-sections'
+import type { AlternatifOpt, HargaJualGridRow, HppKomponenOpt, HppPaket, HppPriceView } from '@/lib/hpp-types'
 
-export type UbahInitial = Omit<OrderFormValues, 'tanggalTransaksi'>
+export type UbahInitial = OrderFormValues
 
 // Form ubah isi pesanan: tampil sama seperti form closing, nilai terisi awal.
 // Data customer read-only (milik closing); status tidak tersentuh di sini.
@@ -17,15 +18,25 @@ export default function FormUbahOrder({
   paket,
   olahan,
   resep,
+  hpp,
+  alternatif,
+  komponenMaster,
+  gridHarga,
+  hppPrice,
   initial,
 }: {
-  orderId: string
+  orderId: number
   status: string | null
   terminal: boolean
   customer: { nama: string; no_hp: string; alamat: string }
   paket: PaketOpt[]
   olahan: OlahanOpt[]
   resep: BomPaket[]
+  hpp: HppPaket[]
+  alternatif?: AlternatifOpt[]
+  komponenMaster: HppKomponenOpt[]
+  gridHarga: HargaJualGridRow[]
+  hppPrice: HppPriceView[]
   initial: UbahInitial
 }) {
   const router = useRouter()
@@ -69,7 +80,12 @@ export default function FormUbahOrder({
       paket={paket}
       olahan={olahan}
       resep={resep}
-      initial={{ ...initial, tanggalTransaksi: '' }}
+      hpp={hpp}
+      alternatif={alternatif}
+      komponenMaster={komponenMaster}
+      gridHarga={gridHarga}
+      hppPrice={hppPrice}
+      initial={initial}
       showTanggal={false}
       submitLabel="Simpan Perubahan"
       onSubmit={async (v) => {
@@ -83,9 +99,16 @@ export default function FormUbahOrder({
             olahan_jeroan: v.jeroanId,
             addons: Object.entries(v.addonQty).map(([id_paket, q]) => ({ id_paket, qty: q })),
             inventory: v.invRows.map((r) => ({ sku: r.sku, qty: r.qty, harga: Number(r.harga) || 0 })),
+            pilihan_komponen: Object.values(v.pilihan),
+            komponen_custom: v.komponenCustom,
+            porsi_custom: v.porsiCustom,
             tipe_pembayaran: v.tipe,
             metode_pembayaran: v.metode,
             diskon: Number(v.diskon) || 0,
+            jarak_kirim_hewan: v.jarakKirimHewan.trim() === '' ? null : Number(v.jarakKirimHewan),
+            jarak_kirim_dekorasi:
+              v.jarakKirimDekorasi.trim() === '' ? null : Number(v.jarakKirimDekorasi),
+            waktu_penyembelihan: v.tanggalPenyembelihan ? new Date(`${v.tanggalPenyembelihan}T12:00:00+07:00`).toISOString() : null,
             waktu_kirim: new Date(v.waktuKirim).toISOString(),
             waktu_tiba: new Date(v.waktuTiba).toISOString(),
           }),

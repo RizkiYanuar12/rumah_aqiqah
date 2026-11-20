@@ -6,7 +6,7 @@ import { buatPengajuan, batalPengajuan } from '@/lib/inventory/pengajuan'
 export const dynamic = 'force-dynamic'
 
 export async function GET() {
-  const auth = await requireApiRole(['cso', 'inventory'])
+  const auth = await requireApiRole(['cso', 'inventory', 'branch_manager'])
   if ('error' in auth) return NextResponse.json({ error: auth.error }, { status: auth.status })
 
   const admin = createAdminClient()
@@ -15,7 +15,7 @@ export async function GET() {
     .select('batch_id,batch_date,id_lokasi,status,created_by,created_at,sku,qty,nama_barang')
     .order('created_at', { ascending: false })
     .limit(200)
-  if (auth.role === 'cso') {
+  if (['cso', 'branch_manager'].includes(auth.role)) {
     if (!auth.idLokasi) return NextResponse.json({ error: 'Akun belum punya lokasi' }, { status: 400 })
     q = q.eq('id_lokasi', auth.idLokasi)
   }
@@ -25,7 +25,7 @@ export async function GET() {
 }
 
 export async function POST(req: Request) {
-  const auth = await requireApiRole(['cso'])
+  const auth = await requireApiRole(['cso', 'branch_manager'])
   if ('error' in auth) return NextResponse.json({ error: auth.error }, { status: auth.status })
   if (!auth.idLokasi) {
     return NextResponse.json({ error: 'Akun belum punya lokasi' }, { status: 400 })
@@ -49,7 +49,7 @@ export async function POST(req: Request) {
 }
 
 export async function DELETE(req: Request) {
-  const auth = await requireApiRole(['cso'])
+  const auth = await requireApiRole(['cso', 'branch_manager'])
   if ('error' in auth) return NextResponse.json({ error: auth.error }, { status: auth.status })
 
   if (!auth.idLokasi) {

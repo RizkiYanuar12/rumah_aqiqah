@@ -2,7 +2,7 @@ export type StockKind = 'normal' | 'low' | 'habis'
 
 export const PILL_STOCK: Record<StockKind, string> = {
   normal: 'border-green-300 bg-green-50 text-green-700',
-  low: 'border-[#e8d40c]/70 bg-[#e8b10c]/15 text-[#4a0f30]',
+  low: 'border-[#e8d40c]/70 bg-emas/15 text-maroon',
   habis: 'border-red-500 bg-red-500 text-white',
 }
 

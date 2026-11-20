@@ -1,4 +1,4 @@
-﻿'use client'
+'use client'
 
 import { useMemo, useState } from 'react'
 import { useRouter } from 'next/navigation'
@@ -7,9 +7,21 @@ import { Card, CardContent } from '@/components/ui/card'
 import { fmtDate, fmtNum, fmtRp } from '@/lib/utils/format'
 import { hariWIB } from '@/lib/closing'
 import FormEditStok from '../_components/form-edit-stok'
-import FormStok, { type MasterRow, type StokRow } from '../_components/form-stok'
+import FormMasuk, { type MasterRow } from '../_components/form-masuk'
 import { inputCls } from '../_components/input-cls'
 import { emptyMsg, KIND_LABEL, PILL_STOCK, statusStock, type StockKind } from '../_components/status-stock'
+
+export type StokRow = {
+  sku: string
+  nama_barang: string | null
+  kategori: string | null
+  satuan: string | null
+  basis?: string | null
+  stock: number | null
+  min_stock: number | null
+  hpp_average: number | null
+  is_low: boolean | null
+}
 
 export type PusatRow = StokRow
 
@@ -31,7 +43,7 @@ export type MutasiRow = {
 
 const PILL_JENIS: Record<string, string> = {
   MASUK: 'border-green-300 bg-green-50 text-green-700',
-  KELUAR: 'border-[#e8b10c]/70 bg-[#e8b10c]/15 text-[#4a0f30]',
+  KELUAR: 'border-emas/70 bg-emas/15 text-maroon',
   BATAL: 'border-red-300 bg-red-50 text-red-700',
 }
 
@@ -77,7 +89,7 @@ export default function DaftarStock({
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
   const [konfirmasi, setKonfirmasi] = useState<PusatRow | null>(null)
-  const [formBuka, setFormBuka] = useState(false)
+  const [masukBuka, setMasukBuka] = useState(false)
   const [editItem, setEditItem] = useState<PusatRow | null>(null)
 
   const counts = useMemo(() => {
@@ -143,18 +155,18 @@ export default function DaftarStock({
     <div className="mx-auto w-full max-w-[1600px] space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">
-          <p className="text-[11px] font-semibold tracking-[0.2em] text-[#c2185b] uppercase">
+          <p className="text-[11px] font-semibold tracking-[0.2em] text-brand uppercase">
             Inventory · Gudang Pusat
           </p>
-          <h1 className="mt-1 font-heading text-4xl font-semibold tracking-[-0.03em] text-[#4a0f30]">
+          <h1 className="mt-1 font-heading text-4xl font-semibold tracking-[-0.03em] text-maroon">
             Stock Pusat
           </h1>
-          <span aria-hidden className="mt-2 block h-1 w-12 rounded-full bg-linear-to-r from-[#c2185b] to-[#e8b10c]" />
+          <span aria-hidden className="mt-2 block h-1 w-12 rounded-full bg-linear-to-r from-brand to-emas" />
           <p className="mt-3 text-sm text-muted-foreground">
             Gudang Pusat · {items.length} barang
             {(counts.low > 0 || counts.habis > 0) && (
               <>
-                <span className="ml-2 rounded-full bg-[#e8b10c]/20 px-2 py-0.5 text-[13px] font-medium text-[#4a0f30] tabular-nums">
+                <span className="ml-2 rounded-full bg-emas/20 px-2 py-0.5 text-[13px] font-medium text-maroon tabular-nums">
                   {counts.low} menipis
                 </span>
                 <span className="ml-1 rounded-full bg-red-500/10 px-2 py-0.5 text-[13px] font-medium text-red-600 tabular-nums">
@@ -166,10 +178,10 @@ export default function DaftarStock({
         </div>
         <button
           type="button"
-          onClick={() => setFormBuka(true)}
-          className="inline-flex h-9 items-center rounded-full bg-[#e8b10c] px-4 text-[15px] font-bold text-[#4a0f30] hover:bg-[#f5c234] focus-visible:ring-2 focus-visible:ring-[#e8b10c] focus-visible:outline-none"
+          onClick={() => setMasukBuka(true)}
+          className="inline-flex h-9 items-center rounded-full bg-emas px-4 text-[15px] font-bold text-maroon hover:bg-emas-hover focus-visible:ring-2 focus-visible:ring-emas focus-visible:outline-none"
         >
-          + Tambah Data
+          + Barang Masuk
         </button>
       </div>
 
@@ -177,10 +189,10 @@ export default function DaftarStock({
         <p className="rounded-lg border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>
       )}
       {nPeringatan.total > 0 && (
-        <p className="rounded-lg border border-[#e8b10c]/70 bg-[#e8b10c]/15 px-3 py-2 text-sm text-[#4a0f30]">
+        <p className="rounded-lg border border-emas/70 bg-emas/15 px-3 py-2 text-sm text-maroon">
           {nPeringatan.habis > 0 && `${nPeringatan.habis} barang habis`}
           {nPeringatan.habis > 0 && nPeringatan.menipis > 0 && ' · '}
-          {nPeringatan.menipis > 0 && `${nPeringatan.menipis} barang menipis`} — ubah batas minimum lewat Tambah Data.
+          {nPeringatan.menipis > 0 && `${nPeringatan.menipis} barang menipis`} — atur batas minimum lewat Edit.
         </p>
       )}
 
@@ -191,9 +203,9 @@ export default function DaftarStock({
             type="button"
             onClick={() => setTab(t)}
             aria-pressed={tab === t}
-            className={`inline-flex h-9 items-center gap-1.5 rounded-full border px-3 text-[15px] tabular-nums focus-visible:ring-2 focus-visible:ring-[#e8b10c] focus-visible:outline-none ${
+            className={`inline-flex h-9 items-center gap-1.5 rounded-full border px-3 text-[15px] tabular-nums focus-visible:ring-2 focus-visible:ring-emas focus-visible:outline-none ${
               tab === t
-                ? 'border-[#c2185b] bg-[#c2185b] font-semibold text-white'
+                ? 'border-brand bg-brand font-semibold text-white'
                 : 'border-input hover:bg-muted'
             }`}
           >
@@ -214,22 +226,23 @@ export default function DaftarStock({
           aria-label="Cari barang"
           className={`${inputCls} max-w-xs flex-1`}
         />
-        {(['semua', 'normal', 'low', 'habis'] as const).map((f) => (
-          <button
-            key={f}
-            type="button"
-            onClick={() => setFilter(f)}
-            aria-pressed={filter === f}
-            className={`inline-flex h-9 items-center gap-1.5 rounded-full border px-3 text-[15px] tabular-nums focus-visible:ring-2 focus-visible:ring-[#e8b10c] focus-visible:outline-none ${
-              filter === f
-                ? 'border-[#c2185b] bg-[#c2185b] font-semibold text-white'
-                : 'border-input hover:bg-muted'
-            }`}
-          >
-            {f === 'semua' ? 'Semua' : KIND_LABEL[f]}
-            <span className={filter === f ? 'opacity-80' : 'text-muted-foreground'}>{counts[f]}</span>
-          </button>
-        ))}
+          {tab === 'stok' &&
+            (['semua', 'normal', 'low', 'habis'] as const).map((f) => (
+            <button
+              key={f}
+              type="button"
+              onClick={() => setFilter(f)}
+              aria-pressed={filter === f}
+              className={`inline-flex h-9 items-center gap-1.5 rounded-full border px-3 text-[15px] tabular-nums focus-visible:ring-2 focus-visible:ring-emas focus-visible:outline-none ${
+                filter === f
+                  ? 'border-brand bg-brand font-semibold text-white'
+                  : 'border-input hover:bg-muted'
+              }`}
+            >
+              {f === 'semua' ? 'Semua' : KIND_LABEL[f]}
+              <span className={filter === f ? 'opacity-80' : 'text-muted-foreground'}>{counts[f]}</span>
+            </button>
+          ))}
       </div>
       )}
 
@@ -241,9 +254,9 @@ export default function DaftarStock({
               type="button"
               onClick={() => setJenis(s)}
               aria-pressed={jenis === s}
-              className={`inline-flex h-9 items-center gap-1.5 rounded-full border px-3 text-[15px] tabular-nums focus-visible:ring-2 focus-visible:ring-[#e8b10c] focus-visible:outline-none ${
+              className={`inline-flex h-9 items-center gap-1.5 rounded-full border px-3 text-[15px] tabular-nums focus-visible:ring-2 focus-visible:ring-emas focus-visible:outline-none ${
                 jenis === s
-                  ? 'border-[#c2185b] bg-[#c2185b] font-semibold text-white'
+                  ? 'border-brand bg-brand font-semibold text-white'
                   : 'border-input hover:bg-muted'
               }`}
             >
@@ -261,7 +274,7 @@ export default function DaftarStock({
           <CardContent className="overflow-x-auto p-0">
             <table className="w-full text-left text-[15px] tabular-nums">
               <thead>
-                <tr className="sticky top-0 z-10 border-b bg-[#4a0f30]/5 text-xs tracking-wide text-muted-foreground uppercase backdrop-blur-sm">
+                <tr className="sticky top-0 z-10 border-b bg-maroon/5 text-xs tracking-wide text-muted-foreground uppercase backdrop-blur-sm">
                   <th scope="col" className="px-3 py-3 font-medium">Nama</th>
                   <th scope="col" className="px-3 py-3 font-medium">Satuan</th>
                   <th scope="col" className="px-3 py-3 text-right font-medium">Stock</th>
@@ -294,7 +307,7 @@ export default function DaftarStock({
                           type="button"
                           onClick={() => setEditItem(it)}
                           aria-label={`Ubah ${it.nama_barang ?? it.sku}`}
-                          className="inline-flex min-h-9 items-center rounded-lg border border-input px-3 text-[15px] whitespace-nowrap hover:bg-muted focus-visible:ring-2 focus-visible:ring-[#e8b10c] focus-visible:outline-none"
+                          className="inline-flex min-h-9 items-center rounded-lg border border-input px-3 text-[15px] whitespace-nowrap hover:bg-muted focus-visible:ring-2 focus-visible:ring-emas focus-visible:outline-none"
                         >
                           Edit
                         </button>
@@ -324,11 +337,11 @@ export default function DaftarStock({
           <CardContent className="px-4 py-10 text-center">
             <p className="text-lg font-medium">{EMPTY_MSG[filter]}</p>
             <p className="mt-1 text-sm text-muted-foreground">
-              {q ? 'Coba kata kunci lain.' : 'Tambah data lewat tombol di atas.'}
+              {q ? 'Coba kata kunci lain.' : 'Tambah data lewat tombol Barang Masuk di atas.'}
             </p>
           </CardContent>
         </Card>
-      ))}
+      )      )}
 
       {tab === 'riwayat' && (mutasiTampil.length ? (
         <div className="flex flex-col gap-4">
@@ -336,14 +349,14 @@ export default function DaftarStock({
             <Card key={batch.key} className="py-0">
               <CardContent className="p-0">
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b px-3 py-2.5">
-                  <p className="text-xs font-semibold tracking-wide text-[#4a0f30] uppercase">{batch.label}</p>
+                  <p className="text-xs font-semibold tracking-wide text-maroon uppercase">{batch.label}</p>
                   <p className="text-sm text-muted-foreground tabular-nums">{batch.rows.length} item</p>
                 </div>
                 <div className="overflow-x-auto">
                   <table className="w-full table-fixed text-left text-[15px] tabular-nums">
 
                     <thead>
-                      <tr className="sticky top-0 z-10 border-b bg-[#4a0f30]/5 text-xs tracking-wide text-muted-foreground uppercase backdrop-blur-sm">
+                      <tr className="sticky top-0 z-10 border-b bg-maroon/5 text-xs tracking-wide text-muted-foreground uppercase backdrop-blur-sm">
                         <th scope="col" className="px-3 py-2.5 font-medium w-[8%]">Status</th>
                         <th scope="col" className="px-3 py-2.5 font-medium w-[22%]">Nama Item</th>
                         <th scope="col" className="px-3 py-2.5 text-right font-medium w-[8%]">Jumlah</th>
@@ -412,7 +425,7 @@ export default function DaftarStock({
                   {fmtNum(konfirmasi.stock)} {konfirmasi.satuan ?? ''}
                 </p>
                 {Number(konfirmasi.stock) > 0 ? (
-                  <p className="mt-3 rounded-lg border border-[#e8b10c]/70 bg-[#e8b10c]/15 px-3 py-2 text-sm text-[#4a0f30]">
+                  <p className="mt-3 rounded-lg border border-emas/70 bg-emas/15 px-3 py-2 text-sm text-maroon">
                     Stok masih {fmtNum(konfirmasi.stock)} barang tidak bisa dihapus. Habiskan dulu stoknya.
                   </p>
                 ) : (
@@ -440,13 +453,15 @@ export default function DaftarStock({
         </Dialog.Portal>
       </Dialog.Root>
 
-      <FormStok
-        open={formBuka}
-        onClose={() => setFormBuka(false)}
-        item={null}
-        items={items}
+      <FormMasuk
+        open={masukBuka}
+        onClose={() => setMasukBuka(false)}
         master={master}
-        onSukses={() => router.refresh()}
+        onSelesai={(peringatan) => {
+          setMasukBuka(false)
+          if (peringatan) setError(peringatan)
+          router.refresh()
+        }}
       />
 
       <FormEditStok

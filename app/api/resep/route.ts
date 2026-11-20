@@ -1,11 +1,11 @@
 import { NextResponse } from 'next/server'
 import { requireApiRole } from '@/lib/auth/auth'
 import { createAdminClient } from '@/lib/supabase/admin'
-import { listResep, addResep, updateResepQty, deleteResep } from '@/lib/resep'
+import { listResep, addResep, deleteResep, setResepKeluarga } from '@/lib/resep'
 
 // GET /api/resep?q=&limit=
 export async function GET(req: Request) {
-    const auth = await requireApiRole(['cso'])
+    const auth = await requireApiRole(['cso', 'branch_manager'])
     if ('error' in auth) return NextResponse.json({ error: auth.error }, { status: auth.status })
     if (!auth.idLokasi) {
         return NextResponse.json({ error: 'Akun tidak punya lokasi' }, { status: 400 })
@@ -29,31 +29,24 @@ export async function GET(req: Request) {
     return NextResponse.json({ items, id_lokasi: auth.idLokasi })
 }
 
-// POST /api/resep { id_paket, sku, qty }
+// POST /api/resep { id_paket, sku }  |  { ids: string[], skus: string[] } (keluarga)
 export async function POST(req: Request) {
-    const auth = await requireApiRole(['cso'])
+    const auth = await requireApiRole(['cso', 'branch_manager'])
     if ('error' in auth) return NextResponse.json({ error: auth.error }, { status: auth.status })
 
     const body = await req.json()
-    const r = await addResep(createAdminClient(), {
+    const admin = createAdminClient()
+    if (Array.isArray(body?.ids)) {
+        const r = await setResepKeluarga(admin, {
+            ids: body.ids,
+            skus: Array.isArray(body?.skus) ? body.skus : [],
+        })
+        if (!r.ok) return NextResponse.json({ error: r.error }, { status: r.status })
+        return NextResponse.json({ ok: true })
+    }
+    const r = await addResep(admin, {
         id_paket: body?.id_paket,
         sku: body?.sku,
-        qty: Number(body?.qty),
-    })
-    if (!r.ok) return NextResponse.json({ error: r.error }, { status: r.status })
-    return NextResponse.json({ ok: true })
-}
-
-// PATCH /api/resep { id_paket, sku, qty } — qty saja
-export async function PATCH(req: Request) {
-    const auth = await requireApiRole(['cso'])
-    if ('error' in auth) return NextResponse.json({ error: auth.error }, { status: auth.status })
-
-    const body = await req.json()
-    const r = await updateResepQty(createAdminClient(), {
-        id_paket: body?.id_paket,
-        sku: body?.sku,
-        qty: Number(body?.qty),
     })
     if (!r.ok) return NextResponse.json({ error: r.error }, { status: r.status })
     return NextResponse.json({ ok: true })
@@ -61,7 +54,7 @@ export async function PATCH(req: Request) {
 
 // DELETE /api/resep { id_paket, sku }
 export async function DELETE(req: Request) {
-    const auth = await requireApiRole(['cso'])
+    const auth = await requireApiRole(['cso', 'branch_manager'])
     if ('error' in auth) return NextResponse.json({ error: auth.error }, { status: auth.status })
 
     const body = await req.json()

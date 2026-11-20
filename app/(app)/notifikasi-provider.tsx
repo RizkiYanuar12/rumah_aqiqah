@@ -3,6 +3,7 @@
 import { createContext, useContext, useEffect, useRef, useState } from 'react'
 import { createBrowserClient } from '@supabase/ssr'
 import { usePathname } from 'next/navigation'
+import { hitungBatchDiajukan } from '@/lib/inventory/pengajuan-badge'
 
 type NotifikasiValue = { pendingCount: number }
 const NotifikasiContext = createContext<NotifikasiValue>({ pendingCount: 0 })
@@ -22,22 +23,23 @@ export function NotifikasiProvider({
   children: React.ReactNode
 }) {
   const [pendingCount, setPendingCount] = useState(initialCount)
+  const [prevInitial, setPrevInitial] = useState(initialCount)
   const isInventory = role === 'inventory'
   const pathname = usePathname()
   const isMountedRef = useRef(true)
-  const baselineRef = useRef(initialCount)
   const fetchRef = useRef<(() => void) | null>(null)
 
+  if (prevInitial !== initialCount) {
+    setPrevInitial(initialCount)
+    setPendingCount(initialCount)
+  }
+
   useEffect(() => {
+    isMountedRef.current = true
     return () => {
       isMountedRef.current = false
     }
   }, [])
-
-  useEffect(() => {
-    baselineRef.current = initialCount
-    setPendingCount(initialCount)
-  }, [initialCount])
 
   useEffect(() => {
     if (!isInventory) return
@@ -50,13 +52,7 @@ export function NotifikasiProvider({
         }
         const json = await res.json().catch(() => null)
         const list = Array.isArray(json?.pengajuan) ? json.pengajuan : []
-        const count = new Set(
-          list
-            .filter((r: { status?: string }) => r.status === 'DIAJUKAN')
-            .map((r: { batch_id?: string }) => r.batch_id),
-        ).size
-        setPendingCount(count)
-        baselineRef.current = count
+        setPendingCount(hitungBatchDiajukan(list))
       } catch {}
     }
 
@@ -72,7 +68,19 @@ export function NotifikasiProvider({
       )
       .subscribe()
 
+    // Cadangan bila Realtime belum aktif di DB (tabel belum masuk publication
+    // supabase_realtime): hitung ulang tiap 60 detik selama tab terlihat.
+    const timer = window.setInterval(() => {
+      if (!document.hidden) void fetchCount()
+    }, 60_000)
+    const onVisible = () => {
+      if (!document.hidden) void fetchCount()
+    }
+    document.addEventListener('visibilitychange', onVisible)
+
     return () => {
+      window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', onVisible)
       supabase.removeChannel(channel)
       fetchRef.current = null
     }

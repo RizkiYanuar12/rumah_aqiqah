@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useState } from 'react'
+import Image from 'next/image'
 import { Download, X } from 'lucide-react'
 import { fmtDate, fmtRp } from '@/lib/utils/format'
 import type { JenisPo, PoData, PoItem } from '@/lib/po'
@@ -13,14 +14,17 @@ const LABEL: Record<JenisPo, string> = {
 }
 const EDIT_KETERANGAN = new Set<JenisPo>(['hewan', 'masak', 'dekorasi', 'fotografer'])
 
-const Th = ({ children, right = false }: { children: React.ReactNode; right?: boolean }) => (
-  <th
-    scope="col"
-    className={`border border-neutral-300 bg-neutral-100 px-2 py-1 font-semibold ${right ? 'text-right' : 'text-left'}`}
-  >
-    {children}
-  </th>
-)
+const fmtTanggalPo = (iso: string | null | undefined) =>
+  !iso || isNaN(+new Date(iso))
+    ? '-'
+    : new Date(iso)
+        .toLocaleDateString('en-GB', {
+          day: '2-digit',
+          month: 'short',
+          year: 'numeric',
+          timeZone: 'Asia/Jakarta',
+        })
+        .replace(/ /g, '-')
 
 export default function PoDokumen({
   data,
@@ -72,6 +76,8 @@ export default function PoDokumen({
   }, [jenis, data.items, noPo])
 
   const total = items.reduce((s, it) => s + Number(it.harga) * Number(it.qty), 0)
+  const vendorNama =
+    vendorOptions.find((o) => o.id === Number(vendor))?.nama || data.nama_vendor_label || '-'
 
   async function simpan() {
     if (!editable || hargaKosong) return
@@ -149,79 +155,88 @@ export default function PoDokumen({
         </div>
 
         <div className="px-6 py-7 text-[13px] sm:px-10">
-          <header className="border-b-2 border-neutral-800 pb-3 text-center">
-            <p className="text-lg font-bold tracking-[0.2em] uppercase">Rumah Aqiqah</p>
-            <p className="mt-1 text-[11px] text-neutral-600">
+          <header className="border-b border-neutral-800 pb-3">
+            <Image
+              src="/logo.png"
+              alt="Rumah Aqiqah"
+              width={120}
+              height={36}
+              className="block h-10 w-auto sm:h-14"
+            />
+            <p className="mt-2 text-[11px] text-neutral-700">
               Jl. Golf Barat Raya No.36, Sukamiskin, Kec. Arcamanik, Kota Bandung, Jawa Barat 40293
-              · 0851-0354-8744
+              Bandung 6285103548744
             </p>
           </header>
 
-          <h2 className="mt-4 text-center text-sm font-bold tracking-[0.25em] uppercase">
-            Purchase Order {LABEL[jenis]}
-          </h2>
+          <h2 className="mt-5 text-center text-lg font-bold">Purchase Order</h2>
 
-          <div className="mt-4 space-y-1">
-            <div className="flex gap-1">
-              <span className="w-16 shrink-0 text-neutral-500">No. PO</span>
-              <span className="font-semibold tabular-nums">: {noPo ?? '-'}</span>
+          <div className="mt-4 flex flex-wrap justify-between gap-x-8 gap-y-1">
+            <div className="space-y-1">
+              <div className="flex items-end gap-1">
+                <span className="w-28 shrink-0 text-neutral-600">Nama Vendor</span>
+                <span className="min-w-0 flex-1 font-medium">
+                  :{' '}
+                  {editable ? (
+                    <select
+                      value={vendor}
+                      onChange={(e) => setVendor(e.target.value)}
+                      aria-label="Nama vendor"
+                      className="w-full border-b border-dotted border-neutral-500 bg-transparent px-1 py-0.5 font-medium focus:outline-none"
+                    >
+                      <option value="">Pilih vendor {LABEL[jenis].toLowerCase()}…</option>
+                      {vendorOptions.map((o) => (
+                        <option key={o.id} value={o.id}>
+                          {o.nama}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    vendorNama
+                  )}
+                </span>
+              </div>
+              <div className="flex items-end gap-1">
+                <span className="w-28 shrink-0 text-neutral-600">Rekening</span>
+                <span className="min-w-0 flex-1 font-medium">
+                  :{' '}
+                  {editable ? (
+                    <input
+                      value={rekening}
+                      onChange={(e) => setRekening(e.target.value)}
+                      placeholder="Nomor rekening / bank"
+                      aria-label="Rekening vendor"
+                      className="w-full border-b border-dotted border-neutral-500 bg-transparent px-1 py-0.5 font-medium focus:outline-none"
+                    />
+                  ) : (
+                    rekening || '-'
+                  )}
+                </span>
+              </div>
             </div>
-            <div className="flex items-end gap-1">
-              <span className="w-16 shrink-0 text-neutral-500">Vendor</span>
-              <span className="min-w-0 flex-1 font-medium">
-                :{' '}
-                {editable ? (
-                  <select
-                    value={vendor}
-                    onChange={(e) => setVendor(e.target.value)}
-                    aria-label="Nama vendor"
-                    className="w-full border-b border-dotted border-neutral-500 bg-transparent px-1 py-0.5 font-medium focus:outline-none"
-                  >
-                    <option value="">Pilih vendor {LABEL[jenis].toLowerCase()}…</option>
-                    {vendorOptions.map((o) => (
-                      <option key={o.id} value={o.id}>
-                        {o.nama}
-                      </option>
-                    ))}
-                  </select>
-                ) : (
-                  vendorOptions.find((o) => o.id === Number(vendor))?.nama ||
-                  data.nama_vendor_label ||
-                  '-'
-                )}
-              </span>
-            </div>
-            <div className="flex items-end gap-1">
-              <span className="w-16 shrink-0 text-neutral-500">Rekening</span>
-              <span className="min-w-0 flex-1 font-medium">
-                :{' '}
-                {editable ? (
-                  <input
-                    value={rekening}
-                    onChange={(e) => setRekening(e.target.value)}
-                    placeholder="Nomor rekening / bank"
-                    aria-label="Rekening vendor"
-                    className="w-full border-b border-dotted border-neutral-500 bg-transparent px-1 py-0.5 font-medium focus:outline-none"
-                  />
-                ) : (
-                  rekening || '-'
-                )}
-              </span>
+            <div className="space-y-1">
+              <div className="flex gap-1">
+                <span className="w-24 shrink-0 text-neutral-600">Tgl. Eksekusi</span>
+                <span className="font-medium tabular-nums">: {fmtTanggalPo(data.tgl_eksekusi)}</span>
+              </div>
+              <div className="flex gap-1">
+                <span className="w-24 shrink-0 text-neutral-600">ID PO</span>
+                <span className="font-medium tabular-nums">: {noPo ?? '-'}</span>
+              </div>
             </div>
           </div>
 
-          <table className="mt-4 w-full border-collapse text-[12px]">
+          <table className="mt-5 w-full border-collapse text-[12px]">
             <thead>
-              <tr>
-                <Th>No</Th>
-                <Th>Nama Customer</Th>
-                <Th>Item</Th>
-                <Th>Keterangan</Th>
-                <Th>Jam Kirim</Th>
-                <Th>{jenis === 'hewan' ? 'Tgl Penyembelihan' : 'Tanggal Kirim'}</Th>
-                <Th right>Harga</Th>
-                <Th right>Qty</Th>
-                <Th right>Total</Th>
+              <tr className="bg-neutral-100">
+                <th className="border border-neutral-400 px-2 py-1 text-center font-semibold">No</th>
+                <th className="border border-neutral-400 px-2 py-1 text-center font-semibold">Nama Customer</th>
+                <th className="border border-neutral-400 px-2 py-1 text-center font-semibold">Item</th>
+                <th className="border border-neutral-400 px-2 py-1 text-center font-semibold">Keterangan</th>
+                <th className="border border-neutral-400 px-2 py-1 text-center font-semibold">Jam Kirim</th>
+                <th className="border border-neutral-400 px-2 py-1 text-center font-semibold">Harga</th>
+                <th className="border border-neutral-400 px-2 py-1 text-center font-semibold">Qty</th>
+                <th className="border border-neutral-400 px-2 py-1 text-center font-semibold">Subtotal</th>
               </tr>
             </thead>
             <tbody>
@@ -249,9 +264,9 @@ export default function PoDokumen({
                     </td>
                     <td className="border border-neutral-300 px-2 py-1.5 text-center whitespace-nowrap tabular-nums">
                       {it.jam_kirim ?? '-'}
-                    </td>
-                    <td className="border border-neutral-300 px-2 py-1.5 text-center whitespace-nowrap tabular-nums">
-                      {fmtDate(jenis === 'hewan' ? it.tgl_penyembelihan : it.tgl_kirim)}
+                      <span className="block text-[10px] text-neutral-500">
+                        {fmtDate(jenis === 'hewan' ? it.tgl_penyembelihan : it.tgl_kirim)}
+                      </span>
                     </td>
                     <td className="border border-neutral-300 px-2 py-1.5 text-right whitespace-nowrap tabular-nums">
                       {Number(it.harga) > 0 ? fmtRp(it.harga) : '-'}
@@ -264,18 +279,18 @@ export default function PoDokumen({
                 ))
               ) : (
                 <tr>
-                  <td colSpan={9} className="border border-neutral-300 px-2 py-2 text-center text-neutral-500">
+                  <td colSpan={8} className="border border-neutral-300 px-2 py-2 text-center text-neutral-500">
                     Order ini belum punya komponen {LABEL[jenis].toLowerCase()}.
                   </td>
                 </tr>
               )}
             </tbody>
             <tfoot>
-              <tr>
-                <td colSpan={8} className="border border-neutral-300 px-2 py-1.5 text-right font-semibold">
+              <tr className="bg-neutral-100">
+                <td colSpan={7} className="border border-neutral-400 px-2 py-2 text-center text-lg font-bold">
                   Total
                 </td>
-                <td className="border border-neutral-300 px-2 py-1.5 text-right font-bold whitespace-nowrap tabular-nums">
+                <td className="border border-neutral-400 px-2 py-2 text-right font-bold whitespace-nowrap tabular-nums">
                   {fmtRp(total)}
                 </td>
               </tr>
@@ -293,14 +308,18 @@ export default function PoDokumen({
             </p>
           )}
 
-          <div className="mt-10 flex flex-wrap items-start justify-between gap-6 text-[12px]">
-            <div>
-              <p className="text-neutral-500">Hormat Kami,</p>
-              <p className="mt-10 font-semibold">Rumah Aqiqah</p>
+          <div className="mt-16 flex flex-wrap items-start justify-between gap-8 text-[12px]">
+            <div className="text-center">
+              <p>Vendor</p>
+              <p className="mt-12 border-t border-neutral-500 px-8 pt-1 font-medium">{vendorNama}</p>
             </div>
-            <p className="text-right">
-              {data.kota ?? '-'}, {fmtDate(data.tgl_eksekusi)}
-            </p>
+            <div className="text-center">
+              <p className="text-right">
+                {data.kota ?? '-'}, {fmtTanggalPo(data.tgl_eksekusi)}
+              </p>
+              <p className="mt-1">Petugas</p>
+              <p className="mt-12 border-t border-neutral-500 px-8 pt-1">&nbsp;</p>
+            </div>
           </div>
         </div>
       </div>

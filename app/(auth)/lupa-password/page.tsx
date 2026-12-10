@@ -27,7 +27,15 @@ function LupaForm() {
     })
     setLoading(false)
     if (err) {
-      setError('Gagal mengirim tautan. Coba lagi beberapa saat.')
+      setError(
+        err.status === 429 || err.code === 'over_email_send_rate_limit'
+          ? 'Terlalu banyak percobaan. Tunggu beberapa saat sebelum meminta tautan lagi.'
+          : err.code === 'email_address_not_authorized'
+            ? 'Email ini belum diizinkan menerima tautan. Hubungi admin.'
+            : err.code === 'email_address_invalid'
+              ? 'Format email tidak valid.'
+              : 'Gagal mengirim tautan. Coba lagi beberapa saat.',
+      )
       return
     }
     setTerkirim(true)

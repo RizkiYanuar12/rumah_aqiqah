@@ -1,15 +1,9 @@
 import { NextResponse } from 'next/server'
-import { bolehSemuaLokasi, requireApiRole } from '@/lib/auth/auth'
+import { bolehSemuaLokasi, lokasiDari, requireApiRole } from '@/lib/auth/auth'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { deleteHargaJual, setHargaJual, ubahHargaJual } from '@/lib/hpp'
 
-const ROLES = ['cso', 'branch_manager', 'branch_operation']
-
-// branch_operation: lokasi dari body (boleh semua cabang); selain itu dari sesi.
-function lokasiDari(auth: { role: string; idLokasi?: string }, body: { id_lokasi?: unknown } | null) {
-  if (bolehSemuaLokasi(auth.role)) return typeof body?.id_lokasi === 'string' ? body.id_lokasi : undefined
-  return auth.idLokasi
-}
+const ROLES = ['cso', 'branch_manager']
 
 // POST /api/hpp/jual { hpp_components_id, id_lokasi?, tipe, porsi, harga_jual, berlaku_mulai, berlaku_sampai?, kunci_lama? }
 // kunci_lama { tipe, porsi, berlaku_mulai } ada = ubah baris lama (termasuk kunci uniknya);
@@ -29,6 +23,7 @@ export async function POST(req: Request) {
 
   const masukan = {
     hpp_components_id: body?.hpp_components_id,
+    jenis: body?.jenis,
     id_lokasi: idLokasi,
     tipe: body?.tipe,
     porsi: Number(body?.porsi),
@@ -40,6 +35,7 @@ export async function POST(req: Request) {
     ? await ubahHargaJual(createAdminClient(), {
         ...masukan,
         kunci_lama: {
+          jenis: body.kunci_lama?.jenis,
           tipe: body.kunci_lama?.tipe,
           porsi: Number(body.kunci_lama?.porsi),
           berlaku_mulai: body.kunci_lama?.berlaku_mulai,
@@ -47,7 +43,7 @@ export async function POST(req: Request) {
       })
     : await setHargaJual(createAdminClient(), masukan)
   if (!r.ok) return NextResponse.json({ error: r.error }, { status: r.status })
-  return NextResponse.json({ ok: true })
+  return NextResponse.json({ ok: true })  
 }
 
 // DELETE /api/hpp/jual { hpp_components_id, id_lokasi?, tipe, porsi, berlaku_mulai }
@@ -66,6 +62,7 @@ export async function DELETE(req: Request) {
 
   const r = await deleteHargaJual(createAdminClient(), {
     hpp_components_id: body?.hpp_components_id,
+    jenis: body?.jenis,
     id_lokasi: idLokasi,
     tipe: body?.tipe,
     porsi: Number(body?.porsi),

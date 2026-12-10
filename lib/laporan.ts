@@ -23,7 +23,7 @@ export type BranchDetailRow = {
   nominal_total: number | string | null
   nominal_bayar: number | string | null
   tipe_pembayaran: string | null
-  //status_bayar: string | null
+  status_bayar: string | null
   metode_pembayaran: string | null
   sumber_informasi: string | null
   kategori_sic: string | null
@@ -81,7 +81,62 @@ export const num = (v: number | string | null | undefined) => {
   return Number.isFinite(n) ? n : 0
 }
 
+// Data lama menyimpan add-on non-inventory dua kali: baris pendapatan dan
+// baris HPP tanpa COA/harga. Satukan keduanya saat dibaca agar laporan historis
+// tetap menampilkan satu baris dan total HPP-nya tetap terjaga.
+export function gabungBarisAddonLama(rows: BranchDetailRow[]): BranchDetailRow[] {
+  const hasil = rows.map((row) => ({ ...row }))
+  const indexPendapatan = new Map<string, number>()
+  const key = (row: BranchDetailRow) => `${row.id_pesanan}:${row.id_baris}:${row.nama_produk ?? ''}`
+
+  hasil.forEach((row, index) => {
+    if (row.jenis_baris === 'ADDON_NON_INVENTORY' && num(row.total_transaksi) > 0) {
+      indexPendapatan.set(key(row), index)
+    }
+  })
+
+  const hapus = new Set<number>()
+  hasil.forEach((row, index) => {
+    const placeholder =
+      row.jenis_baris === 'ADDON_NON_INVENTORY' &&
+      num(row.harga_produk) === 0 &&
+      num(row.total_transaksi) === 0 &&
+      !row.nama_coa &&
+      !row.kode_coa
+    if (!placeholder) return
+
+    const indexUtama = indexPendapatan.get(key(row))
+    if (indexUtama === undefined) return
+
+    const utama = hasil[indexUtama]
+    utama.total_hpp = num(utama.total_hpp) + num(row.total_hpp)
+    if (num(utama.hpp_satuan) === 0) utama.hpp_satuan = row.hpp_satuan
+    hapus.add(index)
+  })
+
+  return hasil.filter((_, index) => !hapus.has(index))
+}
+
 export const tanggal = (v: string | null | undefined) => (v ? v.slice(0, 10) : '')
+
+export const csvCell = (v: string | number | null | undefined) =>
+  `"${String(v ?? '').replace(/"/g, '""')}"`
+
+export const STATUS_STYLE: Record<string, string> = {
+  SELESAI: 'border-emerald-200 bg-emerald-50 text-emerald-700',
+  DIPROSES: 'border-amber-200 bg-amber-50 text-amber-700',
+  PENDING: 'border-slate-200 bg-slate-100 text-slate-600',
+  BATAL: 'border-red-200 bg-red-50 text-red-600',
+  LUNAS: 'border-emerald-200 bg-emerald-50 text-emerald-700',
+  ON_PROGRESS: 'border-amber-200 bg-amber-50 text-amber-700',
+  BELUM_BAYAR: 'border-red-200 bg-red-50 text-red-600',
+}
+
+// ADDON_INVENTORY menyimpan HPP di total baris, bukan per satuan.
+export const hppSatuanLaporan = (r: BranchDetailRow) =>
+  r.jenis_baris === 'ADDON_INVENTORY'
+    ? (num(r.qty) > 0 ? num(r.hpp_inventory) / num(r.qty) : 0)
+    : num(r.hpp_satuan)
 
 // Tanggal WIB dari timestamp (hariWIB di lib/closing tidak diimpor agar check script tetap berdiri sendiri).
 const tanggalWib = (iso: string) =>
@@ -118,7 +173,7 @@ export function hitungTotal(list: BranchDetailRow[]) {
 }
 
 // Kas masuk = baris PAYMENT berstatus lunas; refund/pending/invalid bukan arus kas.
-const STATUS_KAS_MASUK = new Set(['PAID', 'PAID&PAYMENT'])
+export const STATUS_KAS_MASUK = new Set(['PAID', 'PAID&PAYMENT'])
 
 const JUMLAH_BUCKET: Record<Periode, number> = { hari: 30, bulan: 12, kuartal: 8, tahun: 5 }
 
@@ -227,6 +282,64 @@ export type TagihanRingkas = {
   tempoNominal: number
 }
 
+export type TagihanOrder = {
+  id_pesanan: number
+  id_lokasi: string
+  nama_customer: string | null
+  tanggal_transaksi: string | null
+  tanggal_kirim: string | null
+  status_bayar: string | null
+  sisa_bayar: number
+  nominal_total: number
+  status: 'Telat bayar' | 'Menunggu pembayaran'
+}
+
+type TagihanOrderRow = Pick<
+  BranchDetailRow,
+  | 'id_pesanan'
+  | 'id_lokasi'
+  | 'nama_customer'
+  | 'tanggal_transaksi'
+  | 'tanggal_kirim'
+  | 'nominal_total'
+  | 'status_bayar'
+  | 'sisa_bayar'
+>
+
+// Daftar order yang masih punya sisa tagihan, satu baris per order.
+export function daftarTagihanBelumDibayar(
+  rows: TagihanOrderRow[],
+  statusMap: Record<string, string>,
+  hariIni: string,
+): TagihanOrder[] {
+  const perOrder = new Map<number, TagihanOrderRow>()
+  for (const r of rows) {
+    if (statusMap[String(r.id_pesanan)] === 'BATAL') continue
+    if (!perOrder.has(r.id_pesanan)) perOrder.set(r.id_pesanan, r)
+  }
+  return [...perOrder.values()]
+    .map((r) => {
+      const tgl = r.tanggal_kirim ? tanggalWib(r.tanggal_kirim) : ''
+      return {
+        id_pesanan: r.id_pesanan,
+        id_lokasi: r.id_lokasi,
+        nama_customer: r.nama_customer,
+        tanggal_transaksi: r.tanggal_transaksi,
+        tanggal_kirim: r.tanggal_kirim,
+        status_bayar: r.status_bayar,
+        sisa_bayar: num(r.sisa_bayar),
+        nominal_total: num(r.nominal_total),
+        status: (tgl && tgl < hariIni ? 'Telat bayar' : 'Menunggu pembayaran') as TagihanOrder['status'],
+      }
+    })
+    .filter((r) => r.sisa_bayar > 0)
+    .sort(
+      (a, b) =>
+        String(a.tanggal_kirim ?? '').localeCompare(String(b.tanggal_kirim ?? '')) ||
+        b.id_pesanan - a.id_pesanan,
+    )
+}
+
 // Ringkasan tagihan pelanggan dari baris laporan (sudah terfilter tanggal/cabang).
 // "Jatuh tempo" memakai proksi tanggal kirim (waktu_kirim), bukan tempo pembayaran.
 export function hitungTagihanBelumDibayar(
@@ -267,4 +380,9 @@ export function persen(sekarang: number, lalu: number) {
     teks: `${naik ? '↑' : '↓'} ${Math.abs(p).toLocaleString('id-ID', { maximumFractionDigits: 1 })}% dari periode lalu`,
     naik,
   }
+}
+
+export function marginPersen(nilai: number, dasar: number) {
+  if (!dasar) return '—'
+  return `${((nilai / dasar) * 100).toLocaleString('id-ID', { maximumFractionDigits: 1 })}%`
 }

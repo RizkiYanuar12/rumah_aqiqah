@@ -1,11 +1,12 @@
 'use client'
 
 import { useState } from 'react'
-import { Landmark } from 'lucide-react'
+import { Landmark, Wallet, Clipboard } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { fmtDate, fmtNum, fmtRp } from '@/lib/utils/format'
+import { fmtNum, fmtRp } from '@/lib/utils/format'
+import { waMeLink } from '@/lib/closing'
 import {
     VA_BANKS,
     isVaBank,
@@ -14,18 +15,6 @@ import {
     type Tagihan,
     type VaBank,
 } from '@/lib/payments/types'
-
-const PILL_BAYAR: Record<string, string> = {
-    LUNAS: 'border-hijau/70 bg-hijau/15 text-[#050505]',
-    ON_PROGRESS: 'border-emas/70 bg-emas/15 text-maroon',
-    BELUM_BAYAR: 'border-brand/40 bg-brand/5 text-brand',
-}
-
-const LABEL_BAYAR: Record<string, string> = {
-    LUNAS: 'Lunas',
-    ON_PROGRESS: 'Belum lunas',
-    BELUM_BAYAR: 'Belum bayar',
-}
 
 // status NICEPAY: 0 deposit, 1 reversal, 3 belum bayar, 4 expired/cancel.
 const LABEL_STATUS_VA: Record<string, string> = {
@@ -36,7 +25,50 @@ const LABEL_STATUS_VA: Record<string, string> = {
 }
 
 const BTN =
-    'inline-flex min-h-9 items-center justify-center rounded-lg border border-input px-3 text-[15px] font-medium hover:bg-muted focus-visible:ring-2 focus-visible:ring-emas focus-visible:outline-none disabled:opacity-50'
+    'inline-flex min-h-11 items-center justify-center rounded-lg border border-input px-3 text-[15px] font-medium hover:bg-muted focus-visible:ring-2 focus-visible:ring-emas focus-visible:outline-none disabled:opacity-50'
+
+const LABEL_STATUS: Record<string, string> = {
+    PAID: 'Berhasil',
+    PENDING: 'Menunggu pembayaran',
+    VERIFY: 'Verifikasi',
+    INVALID: 'Dibatalkan',
+}
+
+function fmtWib(iso: string | Date) {
+    return new Intl.DateTimeFormat('id-ID', {
+        day: 'numeric',
+        month: 'short',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+        timeZone: 'Asia/Jakarta',
+    }).format(new Date(iso))
+}
+
+function batasVa(createdAt: string) {
+    const wib = new Date(new Date(createdAt).getTime() + 7 * 3600_000 + 86400_000)
+    return new Date(
+        Date.UTC(
+            wib.getUTCFullYear(),
+            wib.getUTCMonth(),
+            wib.getUTCDate(),
+            16,
+            59,
+            59
+        )
+    )
+}
+
+function sisaWaktu(deadline: Date) {
+    const menit = Math.floor((deadline.getTime() - Date.now()) / 60_000)
+    if (menit <= 0) return 'Kedaluwarsa'
+    const hari = Math.floor(menit / 1440)
+    const jam = Math.floor((menit % 1440) / 60)
+    const sisaMenit = menit % 60
+    if (hari > 0) return `${hari} hari ${jam} jam`
+    if (jam > 0) return `${jam} jam ${sisaMenit} menit`
+    return `${sisaMenit} menit`
+}
 
 function formatRibuan(value: string) {
     const digits = value.replace(/\D/g, '').replace(/^0+(?=\d)/, '')
@@ -61,6 +93,12 @@ function pengirimVa(r: PembayaranRow): Pengirim | null {
     }
 }
 
+function tabBayar(metode: string | null | undefined, canMakeVa: boolean): 'va' | 'manual' {
+    if (metode === 'CASH' || metode === 'TRANSFER') return 'manual'
+    if (metode === 'VA') return 'va'
+    return canMakeVa ? 'va' : 'manual'
+}
+
 function gabungRiwayat(rows: PembayaranRow[]): PembayaranRow[] {
     const dibayar = new Set<string>()
     for (const r of rows) {
@@ -73,21 +111,25 @@ function gabungRiwayat(rows: PembayaranRow[]): PembayaranRow[] {
 
 export default function PanelBayar({
     orderId,
-    metode,
     tagihan,
     riwayat,
     namaCustomer,
+    noHp,
+    jatuhTempo,
     canPay,
     canMakeVa,
+    metodePembayaran,
     onChanged,
 }: {
     orderId: number
-    metode: string | null
     tagihan?: Tagihan
     riwayat?: PembayaranRow[]
     namaCustomer?: string | null
+    noHp?: string | null
+    jatuhTempo?: string
     canPay: boolean
     canMakeVa: boolean
+    metodePembayaran?: string | null
     onChanged: () => void
 }) {
     const [saving, setSaving] = useState<string | null>(null)
@@ -103,6 +145,9 @@ export default function PanelBayar({
         return isVaBank(kode) ? kode : 'CENA'
     })
     const [editPengirim, setEditPengirim] = useState<PengirimEdit | null>(null)
+    const [metodeBayar, setMetodeBayar] = useState<'va' | 'manual'>(() =>
+        tabBayar(metodePembayaran, canMakeVa),
+    )
 
     const sisa = tagihan?.sisaBayar ?? 0
     const statusBayar = tagihan?.statusBayar ?? 'BELUM_BAYAR'
@@ -110,6 +155,10 @@ export default function PanelBayar({
     const tampil = gabungRiwayat(rows)
     const va = rows.find((r) => r.status_payment === 'PENDING' && r.va_number) ?? null
     const lunas = statusBayar === 'LUNAS' || sisa <= 0
+    const pesanVa = va
+        ? `Halo ${namaCustomer ?? ''}, berikut nomor Virtual Account untuk pembayaran pesanan Anda:\n\n${vaBankLabel(va.bank_tujuan)} VA: ${va.va_number}\nNominal: ${fmtRp(va.total_bayar)}\nBatas bayar: ${fmtWib(batasVa(va.created_at))} WIB\n\nTerima kasih, Rumah Aqiqah.`
+        : ''
+    const linkVa = waMeLink(noHp, pesanVa)
 
     async function call(
         key: string,
@@ -143,7 +192,7 @@ export default function PanelBayar({
                       : cekStatus && json?.paid === false
                         ? `Belum ada dana masuk${statusVa ? ` (NICEPAY: ${statusVa})` : ''}`
                         : cekStatus && json?.paid === true
-                          ? 'Dana masuk — pembayaran tercatat'
+                          ? 'Dana masuk - pembayaran tercatat'
                           : json?.code === 'LUNAS'
                             ? 'Pembayaran lunas'
                             : json?.code === 'DUPLIKAT'
@@ -167,147 +216,290 @@ export default function PanelBayar({
     }
 
     return (
-        <div className="mt-3 space-y-3 border-t border-dashed pt-3">
-            <div className="flex flex-wrap items-center gap-2">
-                <span className="text-xs tracking-wide text-muted-foreground uppercase">Pembayaran</span>
-                <span
-                    className={`inline-block rounded border px-2 py-0.5 text-xs font-bold tracking-widest uppercase ${
-                        PILL_BAYAR[statusBayar] ?? PILL_BAYAR.BELUM_BAYAR
-                    }`}
-                >
-                    {LABEL_BAYAR[statusBayar] ?? statusBayar}
-                </span>
-                {metode && (
-                    <span className="text-sm text-muted-foreground">via {metode}</span>
-                )}
-                {!(canMakeVa && !lunas) && (
-                    <span className="text-[15px] tabular-nums">
-                        {lunas ? 'Sisa Rp0' : `Sisa ${fmtRp(sisa)}`}
-                    </span>
-                )}
-                {tagihan && tagihan.totalTerbayar > 0 && (
-                    <span className="text-sm text-muted-foreground tabular-nums">
-                        (terbayar {fmtRp(tagihan.totalTerbayar)})
-                    </span>
-                )}
+        <div className="mt-3 space-y-3">
+            <section className="rounded-xl border bg-card p-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-[11px] font-semibold tracking-wide text-muted-foreground uppercase">
+                        Ringkasan pembayaran
+                    </p>
+                    {jatuhTempo && (
+                        <p className="text-xs font-medium text-red-600">Jatuh Tempo: {jatuhTempo}</p>
+                    )}
+                </div>
+                <div className="mt-2 grid grid-cols-3 gap-2">
+                    <div className="rounded-lg border bg-muted/30 p-2.5">
+                        <p className="text-[11px] text-muted-foreground">Total Tagihan</p>
+                        <p className="mt-0.5 text-sm font-semibold tabular-nums text-maroon">
+                            {fmtRp(tagihan?.hargaFinal ?? 0)}
+                        </p>
+                    </div>
+                    <div className="rounded-lg border bg-muted/30 p-2.5">
+                        <p className="text-[11px] text-muted-foreground">Total Terbayar</p>
+                        <p className="mt-0.5 text-sm font-semibold tabular-nums text-emerald-700">
+                            {fmtRp(tagihan?.totalTerbayar ?? 0)}
+                        </p>
+                    </div>
+                    <div className="rounded-lg border border-red-300 bg-red-50 p-2.5">
+                        <p className="text-[11px] text-red-600">Sisa Tagihan</p>
+                        <p className="mt-0.5 text-sm font-semibold tabular-nums text-red-700">
+                            {fmtRp(sisa)}
+                        </p>
+                    </div>
+                </div>
+            </section>
+
+            <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                    <span aria-hidden className="size-1.5 rounded-full bg-emas" />
+                    <h4 className="text-sm font-semibold text-maroon">Penerimaan Pembayaran</h4>
+                </div>
+                <p className="text-xs text-muted-foreground">Pilih salah satu metode</p>
             </div>
 
+            <div
+                role="tablist"
+                aria-label="Metode penerimaan pembayaran"
+                className="grid grid-cols-2 gap-1 rounded-xl border bg-muted/40 p-1"
+            >
+                <button
+                    type="button"
+                    role="tab"
+                    aria-selected={metodeBayar === 'va'}
+                    onClick={() => setMetodeBayar('va')}
+                    className={`inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg px-2 text-xs font-medium focus-visible:ring-2 focus-visible:ring-emas focus-visible:outline-none sm:text-sm ${
+                        metodeBayar === 'va'
+                            ? 'bg-background shadow-sm text-maroon'
+                            : 'text-muted-foreground hover:text-foreground'
+                    }`}
+                >
+                    <Landmark className="size-4" aria-hidden />
+                    Virtual Account (Otomatis)
+                </button>
+                <button
+                    type="button"
+                    role="tab"
+                    aria-selected={metodeBayar === 'manual'}
+                    onClick={() => setMetodeBayar('manual')}
+                    className={`inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg px-2 text-xs font-medium focus-visible:ring-2 focus-visible:ring-emas focus-visible:outline-none sm:text-sm ${
+                        metodeBayar === 'manual'
+                            ? 'bg-background shadow-sm text-maroon'
+                            : 'text-muted-foreground hover:text-foreground'
+                    }`}
+                >
+                    <Wallet className="size-4" aria-hidden />
+                    Catat Transfer Manual / Kasir
+                </button>
+            </div>
+
+            {metodeBayar === 'va' && (
+                <div className="space-y-3">
             {va && (
-                <div className="flex flex-wrap items-center gap-2 rounded-lg border border-emas/60 bg-emas/10 px-3 py-2">
-                    <span className="text-xs tracking-wide text-muted-foreground uppercase">
-                        Virtual Account
-                    </span>
-                    <span className="text-lg font-semibold tabular-nums">{va.va_number}</span>
-                    {va.bank_tujuan && (
-                        <span className="text-sm text-muted-foreground">
-                            {vaBankLabel(va.bank_tujuan)}
+                <section className="overflow-hidden rounded-xl border border-emerald-200 bg-white">
+                    <div className="flex flex-wrap items-center gap-3 border-b border-emerald-100 bg-emerald-50/60 px-4 py-3">
+                        <span className="grid size-9 shrink-0 place-items-center rounded-full bg-emerald-600 text-xs font-bold text-white">
+                            {vaBankLabel(va.bank_tujuan).slice(0, 2).toUpperCase()}
                         </span>
-                    )}
-                    <span className="text-sm text-muted-foreground tabular-nums">
-                        {fmtRp(va.total_bayar)}
-                    </span>
-                    <button
-                        type="button"
-                        onClick={() => navigator.clipboard?.writeText(va.va_number ?? '')}
-                        className={BTN}
-                    >
-                        Salin
-                    </button>
-                    {canPay && (
-                        <button
-                            type="button"
-                            disabled={saving !== null}
-                            onClick={() =>
-                                call('cek', `/api/orders/${orderId}/pembayaran`, { action: 'cek_status' })
-                            }
-                            className={BTN}
-                        >
-                            {saving === 'cek' ? 'Mengecek dana…' : 'Cek dana masuk'}
-                        </button>
-                    )}
+                        <div className="min-w-0 flex-1">
+                            <p className="text-sm font-semibold text-maroon">
+                                {vaBankLabel(va.bank_tujuan)} Virtual Account
+                            </p>
+                            <p className="text-xs text-muted-foreground">Menunggu pembayaran</p>
+                        </div>
+                        <span className="rounded-full border border-emas/60 bg-emas/15 px-2 py-0.5 text-xs font-semibold text-maroon">
+                            Cekva 24 jam
+                        </span>
+                    </div>
+                    <div className="space-y-3 p-4">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                            <p className="text-xl font-semibold tracking-wide tabular-nums">{va.va_number}</p>
+                            <div className="flex flex-wrap gap-2">
+                                <button
+                                    type="button"
+                                    onClick={() => navigator.clipboard?.writeText(va.va_number ?? '')}
+                                    className={BTN}
+                                >
+                                    <Clipboard className="size-4" aria-hidden />
+                                </button>
+                                {canPay && (
+                                    <button
+                                        type="button"
+                                        disabled={saving !== null}
+                                        onClick={() =>
+                                            call('cek', `/api/orders/${orderId}/pembayaran`, { action: 'cek_status' })
+                                        }
+                                        className={BTN}
+                                    >
+                                        {saving === 'cek' ? 'Mengecek…' : 'Cek Status Webhook'}
+                                    </button>
+                                )}
+                            </div>
+                        </div>
+                        <p className="text-xs text-muted-foreground">
+                            Bayar via ATM / MB / VA {vaBankLabel(va.bank_tujuan)}
+                        </p>
+                        <div className="grid gap-3 sm:grid-cols-2">
+                            <div className="rounded-lg border bg-muted/30 p-3">
+                                <p className="text-xs text-muted-foreground">Atas nama VA</p>
+                                <p className="mt-0.5 text-sm font-medium break-words">{namaCustomer ?? '-'}</p>
+                            </div>
+                            <div className="rounded-lg border bg-muted/30 p-3">
+                                <p className="text-xs text-muted-foreground">Nominal total pembayaran</p>
+                                <p className="mt-0.5 text-sm font-semibold tabular-nums text-maroon">
+                                    {fmtRp(va.total_bayar)}
+                                </p>
+                                <p className="text-xs text-muted-foreground">Belum termasuk biaya admin</p>
+                            </div>
+                        </div>
+                        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emas/50 bg-emas/10 px-3 py-2 text-xs text-maroon">
+                            <span className="tabular-nums">Batas Bayar: {fmtWib(batasVa(va.created_at))} WIB</span>
+                            <span className="font-semibold tabular-nums">{sisaWaktu(batasVa(va.created_at))}</span>
+                        </div>
+                        <div className="flex flex-wrap gap-2">
+                            {linkVa && (
+                                <a
+                                    href={linkVa}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    className="inline-flex min-h-11 flex-1 items-center justify-center rounded-lg bg-emerald-600 px-3 text-sm font-semibold text-white hover:bg-emerald-700 focus-visible:ring-2 focus-visible:ring-emas focus-visible:outline-none"
+                                >
+                                    Kirim ke WhatsApp Customer
+                                </a>
+                            )}
+                            {canPay && (
+                                <button
+                                    type="button"
+                                    disabled={saving !== null}
+                                    onClick={() =>
+                                        call('cek', `/api/orders/${orderId}/pembayaran`, { action: 'cek_status' })
+                                    }
+                                    className={BTN}
+                                >
+                                    {saving === 'cek' ? 'Mengecek…' : 'Cek Status'}
+                                </button>
+                            )}
+                        </div>
+                    </div>
+                </section>
+            )}
+
                 </div>
             )}
 
+            {metodeBayar === 'manual' && (
+                <div className="space-y-3">
             {canPay && !lunas && (
-                <div className="grid gap-2 rounded-lg border p-3 sm:grid-cols-[auto_auto_1fr_auto] sm:items-end">
-                    <div className="grid gap-1">
-                        <Label htmlFor={`total-${orderId}`}>Nominal</Label>
-                        <Input
-                            id={`total-${orderId}`}
-                            type="text"
-                            inputMode="numeric"
-                            placeholder={fmtNum(sisa)}
-                            value={total}
-                            onChange={(e) => setTotal(formatRibuan(e.target.value))}
-                            className="h-10 w-36 text-[15px] tabular-nums"
-                        />
-                    </div>
-                    <div className="grid gap-1">
-                        <Label htmlFor={`nama-${orderId}`}>Nama pengirim</Label>
-                        <Input
-                            id={`nama-${orderId}`}
-                            value={nama}
-                            onChange={(e) => setNama(e.target.value)}
-                            className="h-10 w-44 text-[15px]"
-                        />
-                    </div>
-                    <div className="grid gap-1">
-                        <Label htmlFor={`bank-${orderId}`}>Bank pengirim</Label>
-                        <Input
-                            id={`bank-${orderId}`}
-                            value={bank}
-                            onChange={(e) => setBank(e.target.value)}
-                            className="h-10 w-36 text-[15px]"
-                        />
-                    </div>
-                    <Button
-                        type="button"
-                        disabled={saving !== null}
-                        onClick={() =>
-                            call(
-                                'manual',
-                                `/api/orders/${orderId}/pembayaran`,
-                                {
-                                    action: 'manual',
-                                    total: total ? angkaNominal(total) : sisa,
-                                    nama: nama.trim() || null,
-                                    bank: bank.trim() || null,
-                                }
-                            )
-                        }
-                        className="h-10 rounded-full bg-emas px-4 text-[15px] font-bold text-maroon hover:bg-emas-hover"
-                    >
-                        {saving === 'manual' ? 'Menyimpan…' : 'Catat bayar'}
-                    </Button>
-                </div>
-            )}
-
-            {canMakeVa && !lunas && (
-                <section className="overflow-hidden rounded-xl border border-emas/40 bg-emas/4">
-                    <div className="flex items-start gap-3 border-b border-emas/30 bg-emas/10 px-4 py-3">
-                        <span className="grid size-9 shrink-0 place-items-center rounded-full bg-emas/20 text-maroon">
-                            <Landmark className="size-4" />
+                <section className="overflow-hidden rounded-xl border bg-card">
+                    <div className="flex flex-wrap items-start gap-3 border-b bg-muted/30 px-4 py-3">
+                        <span className="grid size-9 shrink-0 place-items-center rounded-full bg-muted text-maroon">
+                            <Wallet className="size-4" aria-hidden />
                         </span>
-                        <div className="min-w-0">
-                            <h4 className="text-sm font-semibold text-maroon">Virtual Account</h4>
+                        <div className="min-w-0 flex-1">
+                            <h5 className="text-sm font-semibold text-maroon">
+                                Pencatatan Pembayaran Manual
+                            </h5>
                             <p className="text-xs text-muted-foreground">
-                                Buat nomor VA untuk pembayaran penuh atau cicilan.
+                                Catat jika pelanggan transfer manual rekening kantor atau setor tunai kasir.
                             </p>
                         </div>
+                        <span className="rounded-full border border-input bg-background px-2 py-0.5 text-xs font-medium text-muted-foreground">
+                            Perlu Verifikasi Admin
+                        </span>
+                    </div>
+                    <div className="space-y-3 p-4">
+                        <div className="grid gap-3 sm:grid-cols-2">
+                            <div className="grid gap-1">
+                                <Label htmlFor={`total-${orderId}`}>Nominal yang Diterima *</Label>
+                                <div className="relative">
+                                    <span className="pointer-events-none absolute inset-y-0 left-3 flex items-center text-sm text-muted-foreground">
+                                        Rp
+                                    </span>
+                                    <Input
+                                        id={`total-${orderId}`}
+                                        type="text"
+                                        inputMode="numeric"
+                                        placeholder={fmtNum(sisa)}
+                                        value={total}
+                                        onChange={(e) => setTotal(formatRibuan(e.target.value))}
+                                        className="h-11 w-full pl-9 text-sm tabular-nums"
+                                    />
+                                </div>
+                            </div>
+                            <div className="grid gap-1">
+                                <Label htmlFor={`nama-${orderId}`}>Nama Pemilik Rekening Pengirim *</Label>
+                                <Input
+                                    id={`nama-${orderId}`}
+                                    placeholder="Contoh: Muhammad Reza"
+                                    value={nama}
+                                    onChange={(e) => setNama(e.target.value)}
+                                    className="h-11 w-full text-sm"
+                                />
+                            </div>
+                            <div className="grid gap-1 sm:col-span-2">
+                                <Label htmlFor={`bank-${orderId}`}>Bank Pengirim *</Label>
+                                <Input
+                                    id={`bank-${orderId}`}
+                                    placeholder="Contoh: BCA / Bank Jago / Livin Mandiri"
+                                    value={bank}
+                                    onChange={(e) => setBank(e.target.value)}
+                                    className="h-11 w-full text-sm"
+                                />
+                            </div>
+                        </div>
+                        <div className="flex flex-wrap items-center justify-between gap-3 border-t pt-3">
+                            <p className="text-xs text-muted-foreground">
+                                Catatan ini langsung mengurangi sisa tagihan.
+                            </p>
+                            <Button
+                                type="button"
+                                disabled={saving !== null}
+                                onClick={() =>
+                                    call(
+                                        'manual',
+                                        `/api/orders/${orderId}/pembayaran`,
+                                        {
+                                            action: 'manual',
+                                            total: total ? angkaNominal(total) : sisa,
+                                            nama: nama.trim() || null,
+                                            bank: bank.trim() || null,
+                                        }
+                                    )
+                                }
+                                className="min-h-11 rounded-full bg-emas px-4 text-sm font-bold text-maroon hover:bg-emas-hover"
+                            >
+                                {saving === 'manual' ? 'Menyimpan…' : 'Catat & Simpan Bayar'}
+                            </Button>
+                        </div>
+                    </div>
+                </section>
+            )}
+
+                </div>
+            )}
+
+            {metodeBayar === 'va' && (
+                <div className="space-y-3">
+            {canMakeVa && !lunas && (
+                <section className="overflow-hidden rounded-xl border border-emas/40 bg-card">
+                    <div className="flex flex-wrap items-start gap-3 border-b border-emas/30 bg-emas/10 px-4 py-3">
+                        <span className="grid size-9 shrink-0 place-items-center rounded-full bg-emas/20 text-maroon">
+                            <Landmark className="size-4" aria-hidden />
+                        </span>
+                        <div className="min-w-0 flex-1">
+                            <h5 className="text-sm font-semibold text-maroon">
+                                {va ? 'Ganti Tagihan Virtual Account' : 'Buat Tagihan Virtual Account'}
+                            </h5>
+                            <p className="text-xs text-muted-foreground">
+                                Nomor rekening khusus pelanggan, status pesanan otomatis lunas saat ditransfer.
+                            </p>
+                        </div>
+                        <span className="rounded-full border border-emerald-300 bg-emerald-50 px-2 py-0.5 text-xs font-medium text-emerald-700">
+                            Verifikasi Otomatis 24 Jam
+                        </span>
                     </div>
                     <div className="space-y-4 p-4">
                         <div className="grid gap-3 sm:grid-cols-2">
                             <div className="grid content-start gap-1.5">
-                                <div className="flex flex-wrap items-center justify-between gap-2">
-                                    <Label htmlFor={`va-total-${orderId}`}>Nominal VA</Label>
-                                    <button
-                                        type="button"
-                                        onClick={() => setVaTotal(fmtNum(sisa))}
-                                        className="text-xs font-medium text-brand hover:underline"
-                                    >
-                                        Isi sisa penuh
-                                    </button>
-                                </div>
+                                <Label htmlFor={`va-total-${orderId}`}>Nominal Tagihan VA</Label>
                                 <div className="relative">
                                     <span className="pointer-events-none absolute inset-y-0 left-3 flex items-center text-sm text-muted-foreground">
                                         Rp
@@ -319,24 +511,25 @@ export default function PanelBayar({
                                         placeholder={fmtNum(sisa)}
                                         value={vaTotal}
                                         onChange={(e) => setVaTotal(formatRibuan(e.target.value))}
-                                        className="h-11 w-full pl-9 text-[15px] tabular-nums"
+                                        className="h-11 w-full pl-9 pr-12 text-sm tabular-nums"
                                     />
+                                    <span className="pointer-events-none absolute inset-y-0 right-3 flex items-center text-xs text-muted-foreground">
+                                        IDR
+                                    </span>
                                 </div>
-                                <p className="text-xs text-muted-foreground">
-                                    Boleh cicilan. Kosongkan untuk menagih sisa penuh.
-                                </p>
+                                <p className="text-xs text-muted-foreground">Masa berlaku tagihan: 24 jam</p>
                             </div>
                             <div className="grid content-start gap-1.5">
-                                <Label htmlFor={`va-bank-${orderId}`}>Bank VA</Label>
+                                <Label htmlFor={`va-bank-${orderId}`}>Bank Tujuan VA</Label>
                                 <select
                                     id={`va-bank-${orderId}`}
                                     value={bankVa}
                                     onChange={(e) => setBankVa(e.target.value as VaBank)}
-                                    className="h-11 w-full rounded-lg border border-input bg-background px-3 text-[15px] focus-visible:ring-2 focus-visible:ring-emas focus-visible:outline-none"
+                                    className="h-11 w-full rounded-lg border border-input bg-background px-3 text-sm focus-visible:ring-2 focus-visible:ring-emas focus-visible:outline-none"
                                 >
                                     {VA_BANKS.map((b) => (
                                         <option key={b.code} value={b.code}>
-                                            {b.label}
+                                            {b.label} Virtual Account
                                         </option>
                                     ))}
                                 </select>
@@ -344,10 +537,13 @@ export default function PanelBayar({
                             </div>
                         </div>
                         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-emas/30 pt-3">
-                            <div className="text-sm">
-                                <span className="text-muted-foreground">Sisa tagihan </span>
-                                <span className="font-semibold tabular-nums">{fmtRp(sisa)}</span>
-                            </div>
+                            <p className="text-xs text-muted-foreground">
+                                Sisa setelah pembayaran:{' '}
+                                <span className="font-semibold tabular-nums text-maroon">
+                                    {fmtRp(Math.max(0, sisa - (vaTotal === '' ? sisa : angkaNominal(vaTotal))))}
+                                </span>
+                                {vaTotal !== '' && angkaNominal(vaTotal) >= sisa ? ' (Lunas)' : ''}
+                            </p>
                             <Button
                                 type="button"
                                 disabled={saving !== null}
@@ -362,18 +558,27 @@ export default function PanelBayar({
                                         return
                                     }
                                     setVaTotal('')
-                                    call('va', `/api/orders/${orderId}/va`, {
+                                    void call('va', `/api/orders/${orderId}/va`, {
                                         total: nominal,
                                         bank: bankVa,
                                     })
                                 }}
-                                className="h-11 w-full rounded-full bg-emas px-5 text-[15px] font-bold whitespace-nowrap text-maroon hover:bg-emas-hover sm:w-auto"
+                                className="min-h-11 w-full rounded-full bg-emas px-5 text-sm font-bold whitespace-nowrap text-maroon hover:bg-emas-hover sm:w-auto"
                             >
-                                {saving === 'va' ? 'Membuat VA…' : va ? 'Ganti VA' : 'Buat Virtual Account'}
+                                {saving === 'va' ? (
+                                    'Membuat VA…'
+                                ) : va ? (
+                                    'GANTI VIRTUAL ACCOUNT →'
+                                ) : (
+                                    'BUAT VIRTUAL ACCOUNT →'
+                                )}
                             </Button>
                         </div>
                     </div>
                 </section>
+            )}
+
+                </div>
             )}
 
             {error && (
@@ -387,12 +592,21 @@ export default function PanelBayar({
                 </p>
             )}
 
-            {tampil.length > 0 && (
-                <div>
+            <section>
+                <div className="flex flex-wrap items-baseline justify-between gap-2">
                     <p className="text-xs tracking-wide text-muted-foreground uppercase">
-                        Riwayat pembayaran
+                        Riwayat pembayaran order ini
                     </p>
-                    <ul className="mt-1 space-y-1 text-[15px] tabular-nums">
+                    <p className="text-xs text-muted-foreground">
+                        {tampil.length} transaksi
+                    </p>
+                </div>
+                {tampil.length === 0 ? (
+                    <div className="mt-2 rounded-xl border bg-muted/20 px-3 py-6 text-center text-sm text-muted-foreground">
+                        Belum ada riwayat transaksi yang tercatat untuk pesanan #{orderId}.
+                    </div>
+                ) : (
+                    <ul className="mt-2 space-y-2">
                         {tampil.map((r) => {
                             const isVa = r.sumber === 'VA'
                             const pengirim = isVa ? pengirimVa(r) : null
@@ -405,38 +619,54 @@ export default function PanelBayar({
                             const adaPengirim = Boolean(namaTampil || bankTampil)
                             const bisaIsiPengirim =
                                 canPay && isVa && r.status_payment === 'PAID'
+                            const judul = r.gateway_ref?.startsWith('va:')
+                                ? 'Virtual Account dibuat'
+                                : isVa
+                                    ? 'Pembayaran Virtual Account'
+                                    : 'Pembayaran manual'
+                            const sumberTeks = [
+                                isVa ? vaBankLabel(r.bank_tujuan) : bankTampil,
+                                namaTampil,
+                                fmtWib(r.created_at),
+                            ].filter(Boolean).join(' · ')
                             return (
-                                <li key={r.id_bayar} className="flex flex-wrap items-start gap-x-3">
-                                    <span className="text-muted-foreground">{fmtDate(r.created_at)}</span>
-                                    <span className="font-medium">{fmtRp(r.total_bayar)}</span>
-                                    <span className="text-muted-foreground">
-                                        {r.gateway_ref?.startsWith('va:')
-                                            ? 'VA dibuat'
-                                            : r.sumber === 'VA'
-                                              ? 'transfer VA'
-                                              : 'manual'}
-                                        {r.gateway_ref?.startsWith('va:') && r.status_payment === 'INVALID'
-                                            ? ' · tidak aktif'
-                                            : ''}
-                                        {namaTampil ? ` · ${namaTampil}` : ''}
-                                        {bankTampil ? ` · ${bankTampil}` : ''}
-                                        {r.raw_payload?.kind === 'OVERPAY' ? ' · kelebihan bayar' : ''}
-                                        {r.raw_payload?.kind === 'ORDER_BATAL' ? ' · order batal' : ''}
-                                    </span>
-                                    <span
-                                        className={`inline-block rounded border px-1.5 py-0 text-xs font-bold tracking-widest uppercase ${
-                                            r.status_payment === 'PAID'
-                                                ? 'border-hijau/70 bg-hijau/15'
-                                                : r.status_payment === 'PENDING'
-                                                  ? 'border-emas/70 bg-emas/15 text-maroon'
-                                                  : 'border-red-300 bg-red-50 text-red-700'
-                                        }`}
-                                    >
-                                        {r.status_payment}
-                                    </span>
+                                <li key={r.id_bayar} className="rounded-xl border bg-card p-3">
+                                    <div className="flex flex-wrap items-start justify-between gap-2">
+                                        <div className="min-w-0">
+                                            <p className="text-sm font-medium break-words">{judul}</p>
+                                            <p className="mt-0.5 text-xs text-muted-foreground break-words">
+                                                {sumberTeks || '-'}
+                                            </p>
+                                        </div>
+                                        <div className="text-right">
+                                            <p className="text-sm font-semibold tabular-nums">
+                                                {fmtRp(r.total_bayar)}
+                                            </p>
+                                            <span
+                                                className={`mt-1 inline-block rounded border px-2 py-0.5 text-[11px] font-bold tracking-wide uppercase ${
+                                                    r.status_payment === 'PAID'
+                                                        ? 'border-hijau/70 bg-hijau/15 text-emerald-800'
+                                                        : r.status_payment === 'PENDING'
+                                                          ? 'border-emas/70 bg-emas/15 text-maroon'
+                                                          : r.status_payment === 'VERIFY'
+                                                            ? 'border-blue-300 bg-blue-50 text-blue-700'
+                                                            : 'border-red-300 bg-red-50 text-red-700'
+                                                }`}
+                                            >
+                                                {LABEL_STATUS[r.status_payment] ?? r.status_payment}
+                                            </span>
+                                        </div>
+                                    </div>
+                                    {(r.raw_payload?.kind === 'OVERPAY' || r.raw_payload?.kind === 'ORDER_BATAL') && (
+                                        <p className="mt-2 text-xs text-muted-foreground">
+                                            {r.raw_payload.kind === 'OVERPAY'
+                                                ? 'Kelebihan bayar'
+                                                : 'Order batal'}
+                                        </p>
+                                    )}
                                     {bisaIsiPengirim &&
                                         (editPengirim?.id === r.id_bayar ? (
-                                            <div className="flex w-full flex-wrap items-center gap-2 pt-1">
+                                            <div className="mt-2 flex w-full flex-wrap items-center gap-2">
                                                 <Input
                                                     aria-label="Nama pengirim"
                                                     placeholder="Nama pengirim"
@@ -447,7 +677,7 @@ export default function PanelBayar({
                                                             nama: e.target.value,
                                                         })
                                                     }
-                                                    className="h-8 w-40 text-sm"
+                                                    className="h-11 w-40 text-sm"
                                                 />
                                                 <Input
                                                     aria-label="Bank pengirim"
@@ -459,7 +689,7 @@ export default function PanelBayar({
                                                             bank: e.target.value,
                                                         })
                                                     }
-                                                    className="h-8 w-32 text-sm"
+                                                    className="h-11 w-32 text-sm"
                                                 />
                                                 <button
                                                     type="button"
@@ -500,7 +730,7 @@ export default function PanelBayar({
                                                         bank: pengirim?.bank ?? '',
                                                     })
                                                 }
-                                                className="text-sm underline underline-offset-2 hover:text-brand"
+                                                className="mt-2 text-sm underline underline-offset-2 hover:text-brand"
                                             >
                                                 {adaPengirim ? 'Ubah pengirim' : 'Isi pengirim'}
                                             </button>
@@ -515,7 +745,7 @@ export default function PanelBayar({
                                                     id_bayar: r.id_bayar,
                                                 })
                                             }
-                                            className="text-sm underline underline-offset-2 hover:text-brand"
+                                            className="mt-2 text-sm underline underline-offset-2 hover:text-brand"
                                         >
                                             {saving === `cek-${r.id_bayar}` ? 'Mengecek dana…' : 'Cek dana VA lama'}
                                         </button>
@@ -524,8 +754,8 @@ export default function PanelBayar({
                             )
                         })}
                     </ul>
-                </div>
-            )}
+                )}
+            </section>
         </div>
     )
 }

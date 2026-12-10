@@ -1,9 +1,11 @@
 'use client'
 
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Dialog } from '@base-ui/react/dialog'
 import { X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
 import {
   AddonSection,
   BayarSection,
@@ -22,6 +24,8 @@ import {
 } from './order-sections'
 import { METODE_PEMBAYARAN } from '@/lib/orders/status'
 import {
+  adalahOngkirHewan,
+  hargaOngkirHewan,
   tanggalAcuan,
   hitungHargaJualKomponen,
   jarakKenaOngkir,
@@ -46,10 +50,15 @@ export type OrderFormValues = {
   qty: number
   dagingId: string
   jeroanId: string
+  tumisId: string
+  ayamId: string
+  telurId: string
   addonQty: Record<string, number>
   invRows: InventoryRow[]
-  // Rute B: grup alternatif → id komponen terpilih. Kosong = default (Betina/Telur).
+  // Rute B: grup alternatif tersisa (NGEMIX) → id komponen terpilih.
   pilihan: Record<string, string>
+  // Jenis hewan (Betina/Jantan) untuk komponen HEWAN generik.
+  jenisHewan: string
   // Custom: daftar komponen eksplisit (qty integer per paket) menggantikan komposisi.
   komponenCustom: KomponenCustomValue[]
   porsiCustom: number
@@ -59,6 +68,7 @@ export type OrderFormValues = {
   waktuKirim: string
   waktuTiba: string
   jarakKirimHewan: string
+  hargaKirimHewan: number
   jarakKirimDekorasi: string
   tanggalTransaksi: string
   tanggalPenyembelihan: string
@@ -82,17 +92,41 @@ const FIELD_TARGET: Record<string, string> = {
   nama: 'nama',
   no_hp: 'nohp',
   alamat: 'alamat',
-  kota: 'kota',
+  kota: 'cabang',
   jenis_customer: 'jenisCustomer',
+  sumber: 'sumberInformasi',
+  kemitraan: 'kemitraan',
+  email: 'email',
   paket: 'step-paket',
   daging: 'step-olahan',
   jeroan: 'step-olahan',
+  tumis: 'step-olahan',
+  ayam: 'step-olahan',
+  telur: 'step-olahan',
   kirim: 'kirim',
   tiba: 'tiba',
+  penyembelihan: 'tanggal-penyembelihan',
   jarak: 'jarak',
   jarakDekorasi: 'jarak-dekorasi',
   tanggal: 'tgl',
   metode: 'metode',
+}
+
+// Field anak disimpan sebagai `anak.{i}.{field}`; petakan ke id input yang sesuai.
+const ANAK_SUFFIX: Record<string, string> = {
+  nama_anak: 'nama',
+  jenis_kelamin: 'jekel',
+  tanggal_lahir: 'lahir',
+  tempat_lahir: 'tempat',
+  nama_ayah: 'ayah',
+  nama_ibu: 'ibu',
+}
+
+function targetError(key: string): string | undefined {
+  if (FIELD_TARGET[key]) return FIELD_TARGET[key]
+  const m = /^anak\.(\d+)\.(.+)$/.exec(key)
+  const suffix = m ? ANAK_SUFFIX[m[2]] : undefined
+  return m && suffix ? `anak-${m[1]}-${suffix}` : undefined
 }
 
 // Satu form untuk tambah closing + ubah pesanan. Yang beda (kartu customer,
@@ -119,6 +153,11 @@ export default function OrderForm({
   onFieldErrors,
   submitLabel,
   onSubmit,
+  readOnlyOrder = false,
+  hideSubmit = false,
+  bayarEditable = false,
+  minKirim,
+  minPenyembelihan,
 }: {
   title: string
   subtitle: string
@@ -141,29 +180,48 @@ export default function OrderForm({
   onFieldErrors?: (errs: FieldErrors) => void
   submitLabel: string
   onSubmit: (v: OrderFormValues) => Promise<string | null>
+  readOnlyOrder?: boolean
+  hideSubmit?: boolean
+  bayarEditable?: boolean
+  minKirim?: string
+  minPenyembelihan?: string
 }) {
   const utama = useMemo(() => paket.filter((p) => p.kategori === 'PAKET'), [paket])
   const addons = useMemo(() => paket.filter((p) => p.kategori !== 'PAKET'), [paket])
   const daging = useMemo(() => olahan.filter((o) => o.kategori === 'OLAHAN_DAGING'), [olahan])
-  const jeroan = useMemo(() => olahan.filter((o) => o.kategori !== 'OLAHAN_DAGING'), [olahan])
+  const jeroan = useMemo(() => olahan.filter((o) => o.kategori === 'OLAHAN_TULANG_JEROAN'), [olahan])
+  const tumis = useMemo(() => olahan.filter((o) => o.kategori === 'OLAHAN_TUMIS'), [olahan])
+  const ayam = useMemo(() => olahan.filter((o) => o.kategori === 'OLAHAN_AYAM'), [olahan])
+  const telur = useMemo(() => olahan.filter((o) => o.kategori === 'OLAHAN_TELUR'), [olahan])
 
   const d = (field: string) => (draftPrefix ? `${draftPrefix}:${field}` : null)
   const [paketId, setPaketId] = useDraftState(d('paketId'), initial.paketId)
   const handlePaketChange = (id: string) => {
     if (id !== paketId) {
       const next = utama.find((p) => p.id === id)
+      const nextNama = (next?.nama_paket ?? '').trim().toUpperCase()
+      const nextSultana = nextNama === 'PAKET SULTANA'
+      const nextNgemix = nextNama === 'PAKET NGE-MIX'
       setKomponenCustom([])
       setPorsiCustom(Number(next?.porsi) || 1)
       setPilihan({})
+      // Bersihkan olahan tak-layak saat ganti paket.
+      if (nextSultana) setTumisId('') // OLAHAN_TUMIS tak layak PAKET SULTANA
+      if (!(nextNgemix || nextSultana)) setAyamId('')
+      if (!nextNgemix) setTelurId('')
     }
     setPaketId(id)
   }
   const [qty, setQty] = useDraftState(d('qty'), initial.qty)
   const [dagingId, setDagingId] = useDraftState(d('dagingId'), initial.dagingId)
   const [jeroanId, setJeroanId] = useDraftState(d('jeroanId'), initial.jeroanId)
+  const [tumisId, setTumisId] = useDraftState(d('tumisId'), initial.tumisId)
+  const [ayamId, setAyamId] = useDraftState(d('ayamId'), initial.ayamId)
+  const [telurId, setTelurId] = useDraftState(d('telurId'), initial.telurId)
   const [addonQty, setAddonQty] = useDraftState<Record<string, number>>(d('addonQty'), initial.addonQty)
   const [invRows, setInvRows] = useDraftState<InventoryRow[]>(d('invRows'), initial.invRows)
   const [pilihan, setPilihan] = useDraftState<Record<string, string>>(d('pilihan'), initial.pilihan)
+  const [jenisHewan, setJenisHewan] = useDraftState(d('jenisHewan'), initial.jenisHewan)
   const [komponenCustom, setKomponenCustom] = useDraftState<KomponenCustomValue[]>(
     d('komponenCustom'),
     initial.komponenCustom,
@@ -175,6 +233,7 @@ export default function OrderForm({
   const [waktuKirim, setWaktuKirim] = useDraftState(d('waktuKirim'), initial.waktuKirim)
   const [waktuTiba, setWaktuTiba] = useDraftState(d('waktuTiba'), initial.waktuTiba)
   const [jarakKirimHewan, setJarakKirimHewan] = useDraftState(d('jarakKirimHewan'), initial.jarakKirimHewan)
+  const [hargaKirimHewan, setHargaKirimHewan] = useDraftState(d('hargaKirimHewan'), initial.hargaKirimHewan)
   const [jarakKirimDekorasi, setJarakKirimDekorasi] = useDraftState(
     d('jarakKirimDekorasi'),
     initial.jarakKirimDekorasi,
@@ -184,6 +243,32 @@ export default function OrderForm({
     d('tanggalPenyembelihan'),
     initial.tanggalPenyembelihan ?? '',
   )
+  // Edit order yang jaraknya sudah >15 km: popup langsung terbuka saat halaman dimuat.
+  const [ongkirOpen, setOngkirOpen] = useState(
+    !(readOnlyOrder || bayarEditable) &&
+      jarakKenaOngkir(Number(String(initial.jarakKirimHewan).replace(',', '.'))),
+  )
+  const [ongkirInput, setOngkirInput] = useState(
+    initial.hargaKirimHewan > 0 ? String(initial.hargaKirimHewan) : '',
+  )
+  const [ongkirErr, setOngkirErr] = useState<string | null>(null)
+
+  const bukaOngkir = useCallback(() => {
+    setOngkirInput(hargaKirimHewan > 0 ? String(hargaKirimHewan) : '')
+    setOngkirErr(null)
+    setOngkirOpen(true)
+  }, [hargaKirimHewan])
+
+  const konfirmasiOngkir = useCallback(() => {
+    const n = Number(String(ongkirInput).replace(',', '.'))
+    if (!Number.isFinite(n) || n <= 0) {
+      setOngkirErr('Nominal ongkir wajib diisi (minimal Rp1)')
+      return
+    }
+    setHargaKirimHewan(n)
+    setOngkirErr(null)
+    setOngkirOpen(false)
+  }, [ongkirInput, setHargaKirimHewan])
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({})
@@ -203,6 +288,26 @@ export default function OrderForm({
   }
 
   const chosen = utama.find((p) => p.id === paketId)
+  // Kelayakan olahan berdasarkan nama paket (uppercase, trim). Sesuai requirement kelayakan.
+  const paketNamaNorm = (chosen?.nama_paket ?? '').trim().toUpperCase()
+  const isSultana = paketNamaNorm === 'PAKET SULTANA'
+  const isNgemix = paketNamaNorm === 'PAKET NGE-MIX'
+  const tumisEligible = !isSultana // OLAHAN_TUMIS: semua paket kecuali PAKET SULTANA
+  const rapiJenis = (s: string) => (s ? s.charAt(0).toUpperCase() + s.slice(1).toLowerCase() : '')
+  const jenisHewanOptions = useMemo(() => {
+    const ids = new Set(
+      komponenMaster.filter((k) => normKategori(k.kategori) === 'HEWAN').map((k) => k.id),
+    )
+    return [
+      ...new Set(
+        gridHarga
+          .filter((r) => ids.has(r.hpp_components_id))
+          .map((r) => rapiJenis(String(r.jenis ?? '')))
+          .filter(Boolean),
+      ),
+    ].sort()
+  }, [komponenMaster, gridHarga])
+  const jenisHewanEfektif = chosen?.jenis ? rapiJenis(chosen.jenis) : jenisHewan
   const hppRows = useMemo(
     () => hpp?.find((h) => h.id_paket === paketId)?.rows ?? [],
     [hpp, paketId],
@@ -258,11 +363,18 @@ export default function OrderForm({
     () => new Map(komponenMaster.map((k) => [k.id, k])),
     [komponenMaster],
   )
+  // Kelayakan olahan Ayam/Telur ditentukan radio `Isi box Nge-Mix` (grup NGEMIX) yang sudah ada.
+  const ngemixBoxNama = komponenById.get(pilihanAktif['NGEMIX'] ?? '')?.nama_komponen ?? ''
+  const ngemixAyamSelected = /ngemix\s+ayam/i.test(ngemixBoxNama)
+  const ngemixTelurSelected = /ngemix\s+telur/i.test(ngemixBoxNama)
+  const ayamEligible = isSultana || (isNgemix && ngemixAyamSelected) // OLAHAN_AYAM
+  const telurEligible = isNgemix && ngemixTelurSelected // OLAHAN_TELUR
+  const ayamWajib = ayamEligible
+  const telurWajib = telurEligible
   const tanggalHarga = tanggalAcuan(tanggalTransaksi || undefined)
   // Preview HPP harus ikut pilihan gender/box (swap yang sama dengan server).
   const hppRowsAktif = useMemo(() => {
     const dipilih = Object.values(pilihanAktif).filter(Boolean)
-    if (!dipilih.length) return hppRows
     const hasil = terapkanPilihan(
       hppRows.map((r) => ({ hpp_components_id: r.hpp_components_id, qty: r.qty })),
       (alternatif ?? []).map((a) => ({ id: a.id, alternatif_grup: a.alternatif_grup })),
@@ -271,21 +383,29 @@ export default function OrderForm({
     if (!hasil.ok) return hppRows
     return hppRows.map((r, i) => {
       const baru = hasil.komposisi[i]?.hpp_components_id ?? r.hpp_components_id
-      if (baru === r.hpp_components_id) return r
+      const kategori = komponenById.get(baru)?.kategori ?? ''
+      const hpp =
+        normKategori(kategori) === 'HEWAN'
+          ? pilihHargaHpp(hppPrice, baru, tanggalHarga, jenisHewanEfektif, chosen?.tipe ?? '')
+          : baru === r.hpp_components_id
+            ? r.hpp_satuan
+            : pilihHargaHpp(hppPrice, baru, tanggalHarga)
+      if (baru === r.hpp_components_id && hpp === r.hpp_satuan) return r
       return {
         ...r,
         hpp_components_id: baru,
         nama_komponen: (alternatif ?? []).find((a) => a.id === baru)?.nama_komponen ?? r.nama_komponen,
-        hpp_satuan: pilihHargaHpp(hppPrice, baru, tanggalHarga),
+        hpp_satuan: hpp,
       }
     })
-  }, [hppRows, pilihanAktif, alternatif, hppPrice, tanggalHarga])
+  }, [hppRows, pilihanAktif, alternatif, hppPrice, tanggalHarga, komponenById, jenisHewanEfektif, chosen])
   const hitungCustom = (id: string, porsi: number) => {
     const k = komponenById.get(id)
     if (!k) return { ok: false as const, harga: 0, error: 'Komponen tidak ditemukan' }
     const hasil = hitungHargaJualKomponen({
       hpp_components_id: id,
       kategori: k.kategori,
+      jenis: normKategori(k.kategori) === 'HEWAN' ? jenisHewanEfektif : '',
       tipe: chosen?.tipe ?? '',
       porsi: Math.max(1, Math.floor(porsi) || 1),
       hargaKomponen: hppPrice,
@@ -314,7 +434,10 @@ export default function OrderForm({
         hpp_components_id: l.id,
         nama_komponen: l.nama,
         qty: l.qty,
-        hpp_satuan: pilihHargaHpp(hppPrice, l.id, tanggalHarga),
+        hpp_satuan:
+          normKategori(komponenById.get(l.id)?.kategori) === 'HEWAN'
+            ? pilihHargaHpp(hppPrice, l.id, tanggalHarga, jenisHewanEfektif, chosen?.tipe ?? '')
+            : pilihHargaHpp(hppPrice, l.id, tanggalHarga),
         harga_satuan: l.harga,
       }))
     : []
@@ -322,13 +445,13 @@ export default function OrderForm({
   const jarakHewanAngka = Number(String(jarakKirimHewan).replace(',', '.'))
   const jarakHewanKm = Number.isFinite(jarakHewanAngka) ? jarakHewanAngka : 0
   const ongkirKomponen = komponenMaster.find(
-    (k) => normKategori(k.kategori) === 'ONGKIR' && k.nama_komponen === 'Ongkir',
+    (k) => normKategori(k.kategori) === 'ONGKIR' && adalahOngkirHewan(k.nama_komponen),
   )
   const ongkirHarga = ongkirKomponen ? pilihHargaJualUnit(hppPrice, ongkirKomponen.id, tanggalHarga) : 0
   const ongkirSudahAda = customAktif
-    ? komponenCustom.some((c) => komponenById.get(c.hpp_components_id)?.nama_komponen === 'Ongkir')
-    : hppRows.some((r) => komponenById.get(r.hpp_components_id)?.nama_komponen === 'Ongkir')
-  const ongkir = jarakKenaOngkir(jarakHewanKm) && !ongkirSudahAda ? ongkirHarga : 0
+    ? komponenCustom.some((c) => adalahOngkirHewan(komponenById.get(c.hpp_components_id)?.nama_komponen))
+    : hppRows.some((r) => adalahOngkirHewan(komponenById.get(r.hpp_components_id)?.nama_komponen))
+  const ongkir = ongkirSudahAda ? 0 : hargaOngkirHewan(hargaKirimHewan, jarakHewanKm, ongkirHarga)
 
   // Ongkir dekorasi terpisah: gratis ≤ 10 km, kelebihan km × tarif master.
   const jarakDekorasiAngka = Number(String(jarakKirimDekorasi).replace(',', '.'))
@@ -351,7 +474,7 @@ export default function OrderForm({
       ? kelebihanDekorasiKm * ongkirDekorasiHarga
       : 0
 
-  const totals = useMemo(() => {
+  const totals = (() => {
     const base = customAktif ? customTotal * qty : chosen ? Number(chosen.harga) * qty : 0
     const addonLines: SummaryLine[] = addons
       .filter((a) => (addonQty[a.id] ?? 0) > 0)
@@ -370,7 +493,7 @@ export default function OrderForm({
       base + addonTotal + invTotal + ongkir + ongkirDekorasi - (Number(diskon) || 0),
     )
     return { base, addonLines, addonTotal, invLines, invTotal, ongkir, ongkirDekorasi, total }
-  }, [chosen, qty, customAktif, customTotal, addons, addonQty, invRows, diskon, ongkir, ongkirDekorasi])
+  })()
 
   function setAddon(id: string, d: number) {
     setAddonQty((prev) => {
@@ -393,12 +516,15 @@ export default function OrderForm({
 
   const dagingNama = daging.find((o) => o.id_olahan === dagingId)?.nama_olahan
   const jeroanNama = jeroan.find((o) => o.id_olahan === jeroanId)?.nama_olahan
+  const tumisNama = olahan.find((o) => o.id_olahan === tumisId)?.nama_olahan
   const addonCount = Object.values(addonQty).reduce((s, n) => s + n, 0)
   const invCount = invRows.reduce((s, r) => s + r.qty, 0)
   const stepDone: Record<StepKey, boolean> = {
     customer: customerComplete,
     paket: Boolean(paketId),
-    olahan: Boolean(dagingId && jeroanId),
+    olahan: Boolean(
+      dagingId && jeroanId && (!tumisEligible || tumisId) && (!ayamWajib || ayamId) && (!telurWajib || telurId),
+    ),
     addon: addonCount > 0,
     inventory: invCount > 0,
     bayar: Boolean(metode && waktuKirim && waktuTiba && (!showTanggal || tanggalTransaksi)),
@@ -436,9 +562,13 @@ export default function OrderForm({
       qty,
       dagingId,
       jeroanId,
+      tumisId,
+      telurId,
+      ayamId,
       addonQty,
       invRows,
       pilihan,
+      jenisHewan: jenisHewanEfektif,
       komponenCustom,
       porsiCustom,
       tipe,
@@ -447,6 +577,7 @@ export default function OrderForm({
       waktuKirim,
       waktuTiba,
       jarakKirimHewan,
+      hargaKirimHewan,
       jarakKirimDekorasi,
       tanggalTransaksi,
       tanggalPenyembelihan,
@@ -459,8 +590,18 @@ export default function OrderForm({
     if (!paketId) e.paket = 'Pilih paket utama dulu'
     if (!dagingId) e.daging = 'Pilih olahan daging'
     if (!jeroanId) e.jeroan = 'Pilih tulang/jeroan'
+    if (tumisEligible && !tumisId) e.tumis = 'Pilih tumis'
+    if (ayamWajib && !ayamId) e.ayam = 'Pilih olahan ayam'
+    if (telurWajib && !telurId) e.telur = 'Pilih olahan telur'
     if (!waktuKirim) e.kirim = 'Isi jadwal kirim'
+    else if (minKirim && waktuKirim < minKirim) e.kirim = 'Jadwal kirim harus setelah sekarang'
     if (!waktuTiba) e.tiba = 'Isi jadwal tiba'
+    else if (waktuKirim.length >= 16 && waktuTiba < waktuKirim.slice(11, 16)) {
+      e.tiba = 'Jadwal tiba tidak boleh sebelum jadwal kirim'
+    }
+    if (tanggalPenyembelihan && minPenyembelihan && tanggalPenyembelihan < minPenyembelihan) {
+      e.penyembelihan = 'Tanggal penyembelihan tidak boleh sebelum hari ini'
+    }
     if (jarakKirimHewan.trim() && (!Number.isFinite(jarakHewanAngka) || jarakHewanAngka < 0)) {
       e.jarak = 'Jarak kirim hewan tidak valid'
     }
@@ -485,22 +626,32 @@ export default function OrderForm({
   }
 
   function focusFirstError(errs: FieldErrors) {
-    const key = Object.keys(errs)[0]
-    const id = key ? FIELD_TARGET[key] : undefined
-    if (!id) return
-    const el = document.getElementById(id)
-    if (!el) return
-    el.scrollIntoView({ behavior: 'smooth', block: 'center' })
-    window.setTimeout(() => {
-      if (el instanceof HTMLElement) el.focus({ preventScroll: true })
-    }, 250)
+    for (const key of Object.keys(errs)) {
+      const id = targetError(key)
+      if (!id) continue
+      const el = document.getElementById(id)
+      if (!el) continue
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      window.setTimeout(() => {
+        if (el instanceof HTMLElement) el.focus({ preventScroll: true })
+      }, 250)
+      return
+    }
+    // Tidak ada target spesifik: arahkan ke ringkasan error agar pesan tetap terlihat.
+    const ringkasan = document.getElementById('ringkasan-error')
+    if (!ringkasan) return
+    ringkasan.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    window.setTimeout(() => ringkasan.focus({ preventScroll: true }), 250)
   }
 
   async function submit(e: React.FormEvent) {
     e.preventDefault()
-    if (saving) return
+    if (saving || hideSubmit) return
     setError(null)
-    const errs: FieldErrors = { ...(validateExtra?.(values()) ?? {}), ...ownErrors() }
+    const errs: FieldErrors = {
+      ...(validateExtra?.(values()) ?? {}),
+      ...(readOnlyOrder && !bayarEditable ? {} : ownErrors()),
+    }
     if (Object.keys(errs).length) {
       setFieldErrors(errs)
       setSummaryDismissed(false)
@@ -590,7 +741,7 @@ export default function OrderForm({
       </nav>
 
       {errorEntries.length > 0 && !summaryDismissed && (
-        <div role="alert" className="rounded-xl border border-red-300 bg-red-50 px-4 py-3 text-sm text-red-800">
+        <div id="ringkasan-error" role="alert" tabIndex={-1} className="rounded-xl border border-red-300 bg-red-50 px-4 py-3 text-sm text-red-800 outline-none">
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0">
               <p className="font-semibold">Periksa {errorEntries.length} kolom</p>
@@ -628,6 +779,7 @@ export default function OrderForm({
             {customerCard}
           </div>
 
+          <fieldset disabled={readOnlyOrder} className="m-0 min-w-0 space-y-5 border-0 p-0">
           <div
             id="step-paket"
             data-step="paket"
@@ -652,7 +804,20 @@ export default function OrderForm({
               hppCustom={hppCustomRows}
               grupPilihan={grupPilihan}
               pilihan={pilihanAktif}
-              onPilihan={(grup, id) => setPilihan((prev) => ({ ...prev, [grup]: id }))}
+              onPilihan={(grup, id) => {
+                setPilihan((prev) => ({ ...prev, [grup]: id }))
+                if (grup === 'NGEMIX') {
+                  // radio `Isi Box Nge-Mix` menentukan olahan Ayam/Telur; kosongkan sisi tak-layak
+                  const nama = komponenById.get(id)?.nama_komponen ?? ''
+                  if (/ngemix\s+ayam/i.test(nama)) setTelurId('')
+                  else if (/ngemix\s+telur/i.test(nama)) setAyamId('')
+                  clearErr('ayam')
+                  clearErr('telur')
+                }
+              }}
+              jenisHewan={jenisHewanEfektif}
+              onJenisHewan={setJenisHewan}
+              jenisHewanOptions={chosen?.jenis ? [] : jenisHewanOptions}
               custom={{
                 aktif: customAktif,
                 porsi: porsiCustom,
@@ -685,8 +850,14 @@ export default function OrderForm({
             <OlahanSection
               daging={daging}
               jeroan={jeroan}
+              tumis={tumisEligible ? tumis : []}
+              ayam={ayamEligible ? ayam : []}
+              telur={telurEligible ? telur : []}
               dagingId={dagingId}
               jeroanId={jeroanId}
+              tumisId={tumisId}
+              ayamId={ayamId}
+              telurId={telurId}
               onDaging={(id) => {
                 setDagingId(id)
                 clearErr('daging')
@@ -695,8 +866,23 @@ export default function OrderForm({
                 setJeroanId(id)
                 clearErr('jeroan')
               }}
+              onTumis={(id) => {
+                setTumisId(id)
+                clearErr('tumis')
+              }}
+              onAyam={(id) => {
+                setAyamId(id)
+                clearErr('ayam')
+              }}
+              onTelur={(id) => {
+                setTelurId(id)
+                clearErr('telur')
+              }}
               errorDaging={fieldErrors.daging}
               errorJeroan={fieldErrors.jeroan}
+              errorTumis={fieldErrors.tumis}
+              errorAyam={fieldErrors.ayam}
+              errorTelur={fieldErrors.telur}
             />
           </div>
 
@@ -723,6 +909,7 @@ export default function OrderForm({
           >
             <InventorySection rows={invRows} onRows={setInvRows} />
           </div>
+          </fieldset>
 
           <div
             id="step-bayar"
@@ -767,11 +954,17 @@ export default function OrderForm({
               }}
               jarakKirimHewan={jarakKirimHewan}
               onJarakHewan={(v) => {
+                const baru = Number(String(v).replace(',', '.'))
+                const baruKm = Number.isFinite(baru) ? baru : 0
                 setJarakKirimHewan(v)
                 clearErr('jarak')
+                if (!jarakKenaOngkir(jarakHewanKm) && jarakKenaOngkir(baruKm)) bukaOngkir()
               }}
               ongkir={totals.ongkir}
-              ongkirBelumDiset={jarakKenaOngkir(jarakHewanKm) && !ongkirHarga && !ongkirSudahAda}
+              ongkirBelumDiset={
+                jarakKenaOngkir(jarakHewanKm) && !ongkirHarga && !ongkirSudahAda && !(hargaKirimHewan > 0)
+              }
+              onBukaOngkir={bukaOngkir}
               jarakKirimDekorasi={jarakKirimDekorasi}
               onJarakDekorasi={(v) => {
                 setJarakKirimDekorasi(v)
@@ -786,8 +979,12 @@ export default function OrderForm({
               errorTanggal={fieldErrors.tanggal}
               errorKirim={fieldErrors.kirim}
               errorTiba={fieldErrors.tiba}
+              errorPenyembelihan={fieldErrors.penyembelihan}
               errorJarak={fieldErrors.jarak}
               errorJarakDekorasi={fieldErrors.jarakDekorasi}
+              disabled={readOnlyOrder && !bayarEditable}
+              minKirim={minKirim}
+              minPenyembelihan={minPenyembelihan}
             />
           </div>
         </div>
@@ -802,6 +999,7 @@ export default function OrderForm({
             hargaPaket={customAktif ? customTotal : chosen ? Number(chosen.harga) : 0}
             dagingNama={dagingNama}
             jeroanNama={jeroanNama}
+            tumisNama={tumisNama}
             addonLines={totals.addonLines}
             invLines={totals.invLines}
             base={totals.base}
@@ -820,22 +1018,25 @@ export default function OrderForm({
             error={error}
             saving={saving}
             submitLabel={submitLabel}
+            showSubmit={!hideSubmit}
           />
         </aside>
       </div>
 
-      <div className="fixed inset-x-0 bottom-0 z-30 border-t bg-background/95 px-3 py-2 shadow-[0_-4px_20px_rgba(0,0,0,0.08)] backdrop-blur lg:hidden">
-        <div className="mx-auto flex max-w-5xl items-center gap-3">
-          <div className="min-w-0 flex-1">
-            <p className="text-[10px] font-semibold tracking-widest text-muted-foreground uppercase">Total</p>
-            <p className="truncate text-lg font-semibold text-brand tabular-nums">{fmtRp(totals.total)}</p>
+      {!hideSubmit && (
+        <div className="fixed inset-x-0 bottom-0 z-30 border-t bg-background/95 px-3 py-2 shadow-[0_-4px_20px_rgba(0,0,0,0.08)] backdrop-blur lg:hidden">
+          <div className="mx-auto flex max-w-5xl items-center gap-3">
+            <div className="min-w-0 flex-1">
+              <p className="text-[10px] font-semibold tracking-widest text-muted-foreground uppercase">Total</p>
+              <p className="truncate text-lg font-semibold text-brand tabular-nums">{fmtRp(totals.total)}</p>
+            </div>
+            <Button type="submit" disabled={saving} className={`${GOLD_BTN} h-11 px-5 text-sm`}>
+              <span className="sm:hidden">{saving ? 'Menyimpan…' : 'Simpan'}</span>
+              <span className="hidden sm:inline">{saving ? 'Menyimpan…' : submitLabel}</span>
+            </Button>
           </div>
-          <Button type="submit" disabled={saving} className={`${GOLD_BTN} h-11 px-5 text-sm`}>
-            <span className="sm:hidden">{saving ? 'Menyimpan…' : 'Simpan'}</span>
-            <span className="hidden sm:inline">{saving ? 'Menyimpan…' : submitLabel}</span>
-          </Button>
         </div>
-      </div>
+      )}
 
       <Dialog.Root open={reviewOpen} onOpenChange={setReviewOpen}>
         <Dialog.Portal>
@@ -873,6 +1074,7 @@ export default function OrderForm({
                 hargaPaket={customAktif ? customTotal : chosen ? Number(chosen.harga) : 0}
                 dagingNama={dagingNama}
                 jeroanNama={jeroanNama}
+                tumisNama={tumisNama}
                 addonLines={totals.addonLines}
                 invLines={totals.invLines}
                 base={totals.base}
@@ -909,6 +1111,62 @@ export default function OrderForm({
                 className={`${GOLD_BTN} h-10 px-5`}
               >
                 {saving ? 'Menyimpan…' : 'Konfirmasi Simpan'}
+              </Button>
+            </div>
+          </Dialog.Popup>
+        </Dialog.Portal>
+      </Dialog.Root>
+
+      <Dialog.Root
+        open={ongkirOpen}
+        onOpenChange={setOngkirOpen}
+      >
+        <Dialog.Portal>
+          <Dialog.Backdrop className="fixed inset-0 z-40 bg-black/50" />
+          <Dialog.Popup className="fixed top-1/2 left-1/2 z-50 w-[calc(100vw-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 rounded-2xl bg-background p-5 shadow-2xl">
+            <div className="flex items-start justify-between gap-3">
+              <Dialog.Title className="text-xl font-semibold text-maroon">Nominal ongkir hewan</Dialog.Title>
+              <Dialog.Close
+                type="button"
+                aria-label="Tutup"
+                className="inline-flex size-9 shrink-0 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted focus-visible:ring-2 focus-visible:ring-emas focus-visible:outline-none"
+              >
+                <X className="h-4 w-4" />
+              </Dialog.Close>
+            </div>
+            <p className="mt-1 text-sm text-muted-foreground">
+              Jarak kirim {jarakHewanKm} km melewati batas 15 km. Isi nominal ongkir yang dipakai.
+            </p>
+            {ongkirHarga > 0 && (
+              <p className="mt-2 text-sm text-muted-foreground">Tarif otomatis: {fmtRp(ongkirHarga)}</p>
+            )}
+            <div className="mt-4 grid gap-1.5">
+              <Label htmlFor="ongkir-manual">Nominal ongkir (Rp)</Label>
+              <Input
+                id="ongkir-manual"
+                type="number"
+                min={1}
+                step="1000"
+                inputMode="numeric"
+                value={ongkirInput}
+                aria-invalid={!!ongkirErr}
+                aria-describedby={ongkirErr ? 'err-ongkir-manual' : undefined}
+                onChange={(e) => {
+                  setOngkirInput(e.target.value)
+                  setOngkirErr(null)
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault()
+                    konfirmasiOngkir()
+                  }
+                }}
+              />
+              {ongkirErr && <p id="err-ongkir-manual" className="text-sm text-red-600">{ongkirErr}</p>}
+            </div>
+            <div className="mt-5 flex justify-end">
+              <Button type="button" onClick={konfirmasiOngkir} className={`${GOLD_BTN} h-10 px-5`}>
+                Pakai nominal
               </Button>
             </div>
           </Dialog.Popup>

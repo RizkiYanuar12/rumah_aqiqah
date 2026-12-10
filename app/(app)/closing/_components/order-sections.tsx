@@ -130,8 +130,8 @@ const ANAK_LABEL: Record<string, string> = {
 }
 
 const JENIS_LABEL: Record<string, string> = {
-  jantan: 'Kambing jantan',
-  betina: 'Kambing betina',
+  jantan: 'Kambing Jantan',
+  betina: 'Kambing Betina',
 }
 
 // Urutan dalam kolom: kambing betina di atas, jantan di bawah, lalu harga.
@@ -177,14 +177,15 @@ function VariantCard({
   p: PaketOpt
   value: string
   onChange: (id: string) => void
-  onCustom: (id: string) => void
-  sembunyiPoros: 'anak' | 'jenis' | null
-  porsiCustom?: number | null
-  hargaCustom?: number | null
+  onCustom?: (id: string) => void
+  sembunyiPoros?: Array<'anak' | 'jenis'> | 'anak' | 'jenis' | null
+  porsiCustom: number | null
+  hargaCustom: number | null
 }) {
+  const sembunyi = sembunyiPoros ? (Array.isArray(sembunyiPoros) ? sembunyiPoros : [sembunyiPoros]) : []
   const detail: string[] = []
-  if (sembunyiPoros !== 'anak' && p.anak) detail.push(labelAnak(p.anak))
-  if (sembunyiPoros !== 'jenis' && p.jenis) detail.push(labelJenis(p.jenis))
+  if (!sembunyi.includes('anak') && p.anak) detail.push(labelAnak(p.anak))
+  if (!sembunyi.includes('jenis') && p.jenis) detail.push(labelJenis(p.jenis))
   if (p.tipe) detail.push(`Tipe ${p.tipe}`)
   const porsiTampil = porsiCustom != null && value === p.id ? porsiCustom : p.porsi
   if (porsiTampil) detail.push(`${porsiTampil} porsi`)
@@ -221,7 +222,7 @@ function VariantCard({
         onClick={(e) => {
           e.preventDefault()
           e.stopPropagation()
-          onCustom(p.id)
+          onCustom?.(p.id)
         }}
         aria-label={`Custom paket ${label}`}
       >
@@ -292,6 +293,9 @@ export function PaketSection({
   grupPilihan,
   pilihan,
   onPilihan,
+  jenisHewan,
+  onJenisHewan,
+  jenisHewanOptions = [],
   custom,
   error,
 }: {
@@ -307,6 +311,9 @@ export function PaketSection({
   grupPilihan?: GrupPilihan[]
   pilihan?: Record<string, string>
   onPilihan?: (grup: string, id: string) => void
+  jenisHewan?: string
+  onJenisHewan?: (jenis: string) => void
+  jenisHewanOptions?: string[]
   custom?: CustomSection
   error?: string | null
 }) {
@@ -593,32 +600,69 @@ export function PaketSection({
                   const sisa = urutVarian(
                     g.items.filter((p) => p[poros.key] !== poros.kiri && p[poros.key] !== poros.kanan),
                   )
-                  const Kolom = ({ judul, items }: { judul: string; items: PaketOpt[] }) => (
-                    <div className="grid content-start gap-1.5">
-                      <p className="text-xs font-medium text-muted-foreground">
-                        {judul}
-                      </p>
-                      {items.map((p) => (
-                        <VariantCard
-                          key={p.id}
-                          p={p}
-                          value={value}
-                          onChange={onChange}
-                          onCustom={(id) => bukaCustom(id)}
-                          sembunyiPoros={poros.key}
-                          porsiCustom={custom?.aktif ? custom.porsi : null}
-                          hargaCustom={custom?.aktif ? customTotal : null}
-                        />
-                      ))}
-                    </div>
-                  )
+                  const Kolom = ({ judul, items }: { judul: string; items: PaketOpt[] }) => {
+                    const subJenis =
+                      poros.key === 'anak'
+                        ? (['betina', 'jantan'] as const).filter((j) => items.some((p) => p.jenis === j))
+                        : []
+                    const adaSubJenis = subJenis.length > 1
+                    const renderVarian = (p: PaketOpt, sembunyi: Array<'anak' | 'jenis'>) => (
+                      <VariantCard
+                        key={p.id}
+                        p={p}
+                        value={value}
+                        onChange={onChange}
+                        onCustom={(id) => bukaCustom(id)}
+                        sembunyiPoros={sembunyi}
+                        porsiCustom={custom?.aktif ? custom.porsi : null}
+                        hargaCustom={custom?.aktif ? customTotal : null}
+                      />
+                    )
+                    const clsJudul = /Betina/i.test(judul)
+                      ? 'border-pink-300 bg-pink-50 text-pink-700'
+                      : /Jantan/i.test(judul)
+                        ? 'border-blue-300 bg-blue-50 text-blue-700'
+                        : 'border-emas/40 bg-emas/10 text-maroon'
+                    const clsSub = (j: 'betina' | 'jantan') =>
+                      j === 'betina'
+                        ? 'border-pink-300 bg-pink-50 text-pink-700'
+                        : 'border-blue-300 bg-blue-50 text-blue-700'
+                    return (
+                      <div className="grid content-start gap-1.5">
+                        <p>
+                          <span className={`inline-flex w-fit rounded-full border px-2.5 py-0.5 text-xs font-semibold ${clsJudul}`}>
+                            {judul}
+                          </span>
+                        </p>
+                        {adaSubJenis ? (
+                          <div className="grid gap-2">
+                            {subJenis.map((j) => (
+                              <div key={j} className="grid gap-1.5">
+                                <p>
+                                  <span className={`inline-flex w-fit rounded-full border px-2 py-0.5 text-[11px] font-medium ${clsSub(j)}`}>
+                                    {labelJenis(j)}
+                                  </span>
+                                </p>
+                                {items.filter((p) => p.jenis === j).map((p) => renderVarian(p, ['anak', 'jenis']))}
+                              </div>
+                            ))}
+                            {items
+                              .filter((p) => p.jenis !== 'betina' && p.jenis !== 'jantan')
+                              .map((p) => renderVarian(p, ['anak']))}
+                          </div>
+                        ) : (
+                          items.map((p) => renderVarian(p, [poros.key]))
+                        )}
+                      </div>
+                    )
+                  }
                   return (
                     <div className="border-t px-3 py-2">
-                      <div className="grid gap-3 md:grid-cols-2 md:divide-x md:divide-input">
-                        <div className="md:pr-3">
+                      <div className="grid gap-3 divide-y divide-border md:grid-cols-2 md:divide-x md:divide-y-0 md:divide-input">
+                        <div className="pb-3 md:pb-0 md:pr-3">
                           <Kolom judul={judulPoros(poros.key, poros.kiri)} items={kiri} />
                         </div>
-                        <div className="md:pl-3">
+                        <div className="pt-3 md:pt-0 md:pl-3">
                           <Kolom judul={judulPoros(poros.key, poros.kanan)} items={kanan} />
                         </div>
                       </div>
@@ -665,6 +709,25 @@ export function PaketSection({
               </div>
             </div>
           ))
+        ) : null}
+        {!custom?.aktif && jenisHewanOptions.length ? (
+          <div className="rounded-lg border bg-muted/30 px-3 py-2">
+            <p className="text-sm font-medium">Jenis hewan</p>
+            <div className="mt-1.5 flex flex-wrap gap-2">
+              {jenisHewanOptions.map((j) => (
+                <label key={j} className={`${RADIO_CARD} flex items-center`}>
+                  <input
+                    type="radio"
+                    name="jenis-hewan"
+                    checked={(jenisHewan ?? '') === j}
+                    onChange={() => onJenisHewan?.(j)}
+                    className="mr-2 accent-brand"
+                  />
+                  <span className="text-sm font-medium">{j}</span>
+                </label>
+              ))}
+            </div>
+          </div>
         ) : null}
         {error && <p className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">{error}</p>}
         {(() => {
@@ -988,21 +1051,45 @@ export function PaketSection({
 export function OlahanSection({
   daging,
   jeroan,
+  tumis,
+  ayam,
+  telur,
   dagingId,
   jeroanId,
+  tumisId,
+  ayamId,
+  telurId,
   onDaging,
   onJeroan,
+  onTumis,
+  onAyam,
+  onTelur,
   errorDaging,
   errorJeroan,
+  errorTumis,
+  errorAyam,
+  errorTelur,
 }: {
   daging: OlahanOpt[]
   jeroan: OlahanOpt[]
+  tumis: OlahanOpt[]
+  ayam: OlahanOpt[]
+  telur: OlahanOpt[]
   dagingId: string
   jeroanId: string
+  tumisId: string
+  ayamId: string
+  telurId: string
   onDaging: (id: string) => void
   onJeroan: (id: string) => void
+  onTumis: (id: string) => void
+  onAyam: (id: string) => void
+  onTelur: (id: string) => void
   errorDaging?: string | null
   errorJeroan?: string | null
+  errorTumis?: string | null
+  errorAyam?: string | null
+  errorTelur?: string | null
 }) {
   return (
     <Card>
@@ -1036,6 +1123,51 @@ export function OlahanSection({
           </div>
           {errorJeroan && <p className="mt-1 text-sm text-red-600">{errorJeroan}</p>}
         </fieldset>
+        {tumis.length > 0 && (
+          <fieldset>
+            <legend className="mb-1 text-sm text-muted-foreground">Tumisan (pilih 1)</legend>
+            <div className="grid gap-1.5">
+              {tumis.map((o) => (
+                <label key={o.id_olahan} className={RADIO_CARD}>
+                  <input type="radio" name="tumisan" checked={tumisId === o.id_olahan}
+                    onChange={() => onTumis(o.id_olahan)} className="mr-2 accent-brand" />
+                  {o.nama_olahan}
+                </label>
+              ))}
+            </div>
+            {errorTumis && <p className="mt-1 text-sm text-red-600">{errorTumis}</p>}
+          </fieldset>
+        )}
+        {ayam.length > 0 && (
+          <fieldset>
+            <legend className="mb-1 text-sm text-muted-foreground">Ayam (pilih 1)</legend>
+            <div className="grid gap-1.5">
+              {ayam.map((o) => (
+                <label key={o.id_olahan} className={RADIO_CARD}>
+                  <input type="radio" name="ayam" checked={ayamId === o.id_olahan}
+                    onChange={() => onAyam(o.id_olahan)} className="mr-2 accent-brand" />
+                  {o.nama_olahan}
+                </label>
+              ))}
+            </div>
+            {errorAyam && <p className="mt-1 text-sm text-red-600">{errorAyam}</p>}
+          </fieldset>
+        )}
+        {telur.length > 0 && (
+          <fieldset>
+            <legend className="mb-1 text-sm text-muted-foreground">Telur (pilih 1)</legend>
+            <div className="grid gap-1.5">
+              {telur.map((o) => (
+                <label key={o.id_olahan} className={RADIO_CARD}>
+                  <input type="radio" name="telur" checked={telurId === o.id_olahan}
+                    onChange={() => onTelur(o.id_olahan)} className="mr-2 accent-brand" />
+                  {o.nama_olahan}
+                </label>
+              ))}
+            </div>
+            {errorTelur && <p className="mt-1 text-sm text-red-600">{errorTelur}</p>}
+          </fieldset>
+        )}
       </CardContent>
     </Card>
   )
@@ -1268,6 +1400,7 @@ export function BayarSection({
   onJarakHewan,
   ongkir,
   ongkirBelumDiset,
+  onBukaOngkir,
   jarakKirimDekorasi,
   onJarakDekorasi,
   ongkirDekorasi,
@@ -1277,8 +1410,12 @@ export function BayarSection({
   errorTanggal,
   errorKirim,
   errorTiba,
+  errorPenyembelihan,
   errorJarak,
   errorJarakDekorasi,
+  disabled = false,
+  minKirim,
+  minPenyembelihan,
 }: {
   tipe: 'TUNAI' | 'CICILAN'
   onTipe: (t: 'TUNAI' | 'CICILAN') => void
@@ -1299,6 +1436,7 @@ export function BayarSection({
   onJarakHewan: (v: string) => void
   ongkir: number
   ongkirBelumDiset?: boolean
+  onBukaOngkir: () => void
   jarakKirimDekorasi: string
   onJarakDekorasi: (v: string) => void
   ongkirDekorasi: number
@@ -1308,8 +1446,12 @@ export function BayarSection({
   errorTanggal?: string | null
   errorKirim?: string | null
   errorTiba?: string | null
+  errorPenyembelihan?: string | null
   errorJarak?: string | null
   errorJarakDekorasi?: string | null
+  disabled?: boolean
+  minKirim?: string
+  minPenyembelihan?: string
 }) {
   return (
     <Card>
@@ -1322,7 +1464,7 @@ export function BayarSection({
           <div className="flex gap-2">
             {(['TUNAI', 'CICILAN'] as const).map((t) => (
               <label key={t} className={`${RADIO_CARD} flex-1 text-center capitalize`}>
-                <input type="radio" name="tipe" checked={tipe === t}
+                <input type="radio" name="tipe" checked={tipe === t} disabled={disabled}
                   onChange={() => onTipe(t)} className="mr-2 accent-brand" />
                 {t}
               </label>
@@ -1331,7 +1473,7 @@ export function BayarSection({
         </div>
         <div className="grid gap-1.5">
           <Label htmlFor="diskon">Diskon (Rp)</Label>
-          <Input id="diskon" type="number" min={0} value={diskon} className="h-11 text-[15px]"
+          <Input id="diskon" type="number" min={0} value={diskon} disabled={disabled} className="h-11 text-[15px]"
             onChange={(e) => onDiskon(Math.max(0, Number(e.target.value) || 0))} />
         </div>
         <div className="grid gap-1.5">
@@ -1341,6 +1483,7 @@ export function BayarSection({
           <select
             id="metode"
             required
+            disabled={disabled}
             value={metode}
             onChange={(e) => onMetode(e.target.value)}
             aria-invalid={!!errorMetode}
@@ -1358,7 +1501,7 @@ export function BayarSection({
           <Label htmlFor="tgl">
             Tanggal transaksi <span className="text-brand">*</span>
           </Label>
-          <Input id="tgl" type="date" required value={tanggalTransaksi ?? ''} className="h-11 text-[15px]"
+          <Input id="tgl" type="date" required value={tanggalTransaksi ?? ''} disabled={disabled} className="h-11 text-[15px]"
             aria-invalid={!!errorTanggal}
             aria-describedby={errorTanggal ? 'err-tanggal' : undefined}
             onChange={(e) => onTanggalTransaksi(e.target.value)} />
@@ -1367,14 +1510,21 @@ export function BayarSection({
         )}
         <div className="grid gap-1.5">
           <Label htmlFor="tanggal-penyembelihan">Tanggal penyembelihan</Label>
-          <Input id="tanggal-penyembelihan" type="date" value={tanggalPenyembelihan} className="h-11 text-[15px]"
+          <Input id="tanggal-penyembelihan" type="date" value={tanggalPenyembelihan} min={minPenyembelihan}
+            disabled={disabled} className="h-11 text-[15px]"
+            aria-invalid={!!errorPenyembelihan}
+            aria-describedby={errorPenyembelihan ? 'err-penyembelihan' : undefined}
             onChange={(e) => onTanggalPenyembelihan(e.target.value)} />
+          {errorPenyembelihan && (
+            <p id="err-penyembelihan" className="text-sm text-red-600">{errorPenyembelihan}</p>
+          )}
         </div>
         <div className="grid gap-1.5">
           <Label htmlFor="kirim">
             Jadwal kirim <span className="text-brand">*</span>
           </Label>
-          <Input id="kirim" type="datetime-local" required value={waktuKirim} className="h-11 text-[15px]"
+          <Input id="kirim" type="datetime-local" required value={waktuKirim} min={minKirim}
+            disabled={disabled} className="h-11 text-[15px]"
             aria-invalid={!!errorKirim}
             aria-describedby={errorKirim ? 'err-kirim' : undefined}
             onChange={(e) => onWaktu(e.target.value)} />
@@ -1382,24 +1532,39 @@ export function BayarSection({
         </div>
         <div className="grid gap-1.5">
           <Label htmlFor="tiba">
-            Jadwal tiba <span className="text-brand">*</span>
+            Jadwal Sampai <span className="text-brand">*</span>
           </Label>
-          <Input id="tiba" type="datetime-local" required value={waktuTiba} className="h-11 text-[15px]"
+          <Input id="tiba" type="time" required value={waktuTiba} min={waktuKirim.slice(11, 16)}
+            disabled={disabled} className="h-11 text-[15px]"
             aria-invalid={!!errorTiba}
             aria-describedby={errorTiba ? 'err-tiba' : undefined}
             onChange={(e) => onWaktuTiba(e.target.value)} />
+          <p className="text-xs text-muted-foreground">Tanggal mengikuti jadwal kirim.</p>
           {errorTiba && <p id="err-tiba" className="text-sm text-red-600">{errorTiba}</p>}
         </div>
         <div className="grid gap-1.5">
-          <Label htmlFor="jarak">Jarak antar hewan (km)</Label>
+          <Label htmlFor="jarak">Jarak Kirim Ke Lokasi Customer</Label>
           <Input id="jarak" type="number" min={0} step="0.1" inputMode="decimal" value={jarakKirimHewan}
-            className="h-11 text-[15px]"
+            disabled={disabled} className="h-11 text-[15px]"
             aria-invalid={!!errorJarak}
             aria-describedby={errorJarak ? 'err-jarak' : undefined}
             onChange={(e) => onJarakHewan(e.target.value)} />
           {errorJarak && <p id="err-jarak" className="text-sm text-red-600">{errorJarak}</p>}
-          <p className="text-xs text-muted-foreground">Gratis sampai 20 km; di atasnya dikenai tarif ongkir.</p>
-          {ongkir > 0 && <p className="text-sm text-muted-foreground">Ongkir otomatis: {fmtRp(ongkir)}</p>}
+          <p className="text-xs text-muted-foreground">Gratis sampai 15 km, di atasnya dikenai tarif ongkir.</p>
+          {ongkir > 0 && (
+            <div className="flex items-center gap-2">
+              <p className="text-sm text-muted-foreground">Ongkir: {fmtRp(ongkir)}</p>
+              {!disabled && (
+                <button
+                  type="button"
+                  onClick={onBukaOngkir}
+                  className="text-sm font-medium text-brand underline-offset-4 hover:underline focus-visible:ring-2 focus-visible:ring-emas focus-visible:outline-none"
+                >
+                  Ubah
+                </button>
+              )}
+            </div>
+          )}
           {ongkirBelumDiset && (
             <p className="text-sm text-amber-700">Harga ongkir belum diset untuk cabang ini — ongkir tidak ditambahkan.</p>
           )}
@@ -1408,7 +1573,7 @@ export function BayarSection({
           <div className="grid gap-1.5">
             <Label htmlFor="jarak-dekorasi">Jarak dekorasi (km)</Label>
             <Input id="jarak-dekorasi" type="number" min={0} step="0.1" inputMode="decimal" value={jarakKirimDekorasi}
-              className="h-11 text-[15px]"
+              disabled={disabled} className="h-11 text-[15px]"
               aria-invalid={!!errorJarakDekorasi}
               aria-describedby={errorJarakDekorasi ? 'err-jarak-dekorasi' : undefined}
               onChange={(e) => onJarakDekorasi(e.target.value)} />
@@ -1458,6 +1623,7 @@ export function OrderSummary({
   hargaPaket,
   dagingNama,
   jeroanNama,
+  tumisNama,
   addonLines,
   invLines,
   base,
@@ -1484,6 +1650,7 @@ export function OrderSummary({
   hargaPaket: number
   dagingNama?: string
   jeroanNama?: string
+  tumisNama?: string
   addonLines: SummaryLine[]
   invLines: SummaryLine[]
   base: number
@@ -1522,10 +1689,11 @@ export function OrderSummary({
           {paketNama && pilihanLabel && <p className="mt-1 text-xs text-muted-foreground">{pilihanLabel}</p>}
         </div>
 
-        {(dagingNama || jeroanNama) && (
+        {(dagingNama || jeroanNama || tumisNama) && (
           <div className="space-y-1 border-t pt-3 text-sm">
             {dagingNama && <SummaryRow label="Daging" value={dagingNama} />}
             {jeroanNama && <SummaryRow label="Jeroan" value={jeroanNama} />}
+            {tumisNama && <SummaryRow label="Tumisan" value={tumisNama} />}
           </div>
         )}
 

@@ -2,12 +2,14 @@
 
 import { useMemo, useState } from 'react'
 import { useRouter } from 'next/navigation'
-import { Dialog } from '@base-ui/react/dialog'
+import { Download } from 'lucide-react'
 import { Card, CardContent } from '@/components/ui/card'
 import { fmtDate, fmtNum, fmtRp } from '@/lib/utils/format'
 import { hariWIB } from '@/lib/closing'
 import FormEditStok from '../_components/form-edit-stok'
 import FormMasuk, { type MasterRow } from '../_components/form-masuk'
+import { KonfirmasiHapusStok } from '../_components/konfirmasi-hapus-stok'
+import UnduhStokPusat from './unduh-stok-pusat'
 import { inputCls } from '../_components/input-cls'
 import { emptyMsg, KIND_LABEL, PILL_STOCK, statusStock, type StockKind } from '../_components/status-stock'
 
@@ -18,6 +20,8 @@ export type StokRow = {
   satuan: string | null
   basis?: string | null
   stock: number | null
+  hold_qty: number | null
+  stock_tersedia: number | null
   min_stock: number | null
   hpp_average: number | null
   is_low: boolean | null
@@ -91,6 +95,8 @@ export default function DaftarStock({
   const [konfirmasi, setKonfirmasi] = useState<PusatRow | null>(null)
   const [masukBuka, setMasukBuka] = useState(false)
   const [editItem, setEditItem] = useState<PusatRow | null>(null)
+  const [stokDismissed, setStokDismissed] = useState(0)
+  const [unduhBuka, setUnduhBuka] = useState(false)
 
   const counts = useMemo(() => {
     const c: Record<'semua' | StockKind, number> = { semua: items.length, normal: 0, low: 0, habis: 0 }
@@ -130,6 +136,7 @@ export default function DaftarStock({
   }, [mutasiTampil])
 
   const nPeringatan = { menipis: counts.low, habis: counts.habis, total: counts.low + counts.habis }
+  const tampilPeringatan = nPeringatan.total > stokDismissed
 
   async function hapus(nama: string) {
     setBusy(`hapus-${nama}`)
@@ -176,24 +183,46 @@ export default function DaftarStock({
             )}
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => setMasukBuka(true)}
-          className="inline-flex h-9 items-center rounded-full bg-emas px-4 text-[15px] font-bold text-maroon hover:bg-emas-hover focus-visible:ring-2 focus-visible:ring-emas focus-visible:outline-none"
-        >
-          + Barang Masuk
-        </button>
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={() => setUnduhBuka(true)}
+            className="inline-flex h-9 items-center gap-1.5 rounded-full border border-input px-4 text-[15px] font-semibold hover:bg-muted focus-visible:ring-2 focus-visible:ring-emas focus-visible:outline-none"
+          >
+            <Download className="h-4 w-4" aria-hidden />
+            Unduh Stok Pusat
+          </button>
+          <button
+            type="button"
+            onClick={() => setMasukBuka(true)}
+            className="inline-flex h-9 items-center rounded-full bg-emas px-4 text-[15px] font-bold text-maroon hover:bg-emas-hover focus-visible:ring-2 focus-visible:ring-emas focus-visible:outline-none"
+          >
+            + Barang Masuk
+          </button>
+        </div>
       </div>
 
       {error && (
         <p className="rounded-lg border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>
       )}
-      {nPeringatan.total > 0 && (
-        <p className="rounded-lg border border-emas/70 bg-emas/15 px-3 py-2 text-sm text-maroon">
-          {nPeringatan.habis > 0 && `${nPeringatan.habis} barang habis`}
-          {nPeringatan.habis > 0 && nPeringatan.menipis > 0 && ' · '}
-          {nPeringatan.menipis > 0 && `${nPeringatan.menipis} barang menipis`} — atur batas minimum lewat Edit.
-        </p>
+      {tampilPeringatan && (
+        <div
+          role="status"
+          className="flex items-center justify-between gap-3 rounded-lg border border-emas/70 bg-emas/15 px-3 py-2 text-sm text-maroon"
+        >
+          <span>
+            {nPeringatan.habis > 0 && `${nPeringatan.habis} barang habis`}
+            {nPeringatan.habis > 0 && nPeringatan.menipis > 0 && ' · '}
+            {nPeringatan.menipis > 0 && `${nPeringatan.menipis} barang menipis`} — atur batas minimum lewat Edit.
+          </span>
+          <button
+            type="button"
+            onClick={() => setStokDismissed(nPeringatan.total)}
+            className="shrink-0 rounded-md px-2 py-1 text-xs font-medium hover:bg-emas/30 focus-visible:ring-2 focus-visible:ring-emas focus-visible:outline-none"
+          >
+            Tutup
+          </button>
+        </div>
       )}
 
       <div className="flex flex-wrap items-center gap-2">
@@ -278,6 +307,8 @@ export default function DaftarStock({
                   <th scope="col" className="px-3 py-3 font-medium">Nama</th>
                   <th scope="col" className="px-3 py-3 font-medium">Satuan</th>
                   <th scope="col" className="px-3 py-3 text-right font-medium">Stock</th>
+                  <th scope="col" className="px-3 py-3 text-right font-medium">Dipesan</th>
+                  <th scope="col" className="px-3 py-3 text-right font-medium">Tersedia</th>
                   <th scope="col" className="px-3 py-3 text-right font-medium">Min</th>
                   <th scope="col" className="px-3 py-3 text-right font-medium">HPP Rata-rata</th>
                   <th scope="col" className="px-3 py-3 text-right font-medium">Status</th>
@@ -292,6 +323,8 @@ export default function DaftarStock({
                     <td className="px-3 py-2.5">{it.nama_barang ?? it.sku}</td>
                     <td className="px-3 py-2.5 whitespace-nowrap text-muted-foreground">{it.satuan ?? '—'}</td>
                     <td className="px-3 py-2.5 text-right font-semibold whitespace-nowrap">{fmtNum(it.stock)}</td>
+                    <td className="px-3 py-2.5 text-right whitespace-nowrap text-muted-foreground">{fmtNum(it.hold_qty ?? 0)}</td>
+                    <td className="px-3 py-2.5 text-right font-semibold whitespace-nowrap">{fmtNum(it.stock_tersedia ?? 0)}</td>
                     <td className="px-3 py-2.5 text-right whitespace-nowrap text-muted-foreground">
                       {it.min_stock == null ? '-' : fmtNum(it.min_stock)}
                     </td>
@@ -413,45 +446,9 @@ export default function DaftarStock({
           </CardContent>
         </Card>
       ))}
-      <Dialog.Root open={konfirmasi !== null} onOpenChange={(v) => !v && setKonfirmasi(null)}>
-        <Dialog.Portal>
-          <Dialog.Backdrop className="fixed inset-0 z-40 bg-black/50" />
-          <Dialog.Popup className="fixed top-1/2 left-1/2 z-50 w-[calc(100vw-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 rounded-xl bg-background p-4 shadow-lg sm:p-5">
-            <Dialog.Title className="text-lg font-semibold text-red-700">Hapus barang ini?</Dialog.Title>
-            {konfirmasi && (
-              <>
-                <p className="mt-2 text-[15px]">
-                  <span className="font-medium">{konfirmasi.nama_barang ?? konfirmasi.sku}</span> · stok{' '}
-                  {fmtNum(konfirmasi.stock)} {konfirmasi.satuan ?? ''}
-                </p>
-                {Number(konfirmasi.stock) > 0 ? (
-                  <p className="mt-3 rounded-lg border border-emas/70 bg-emas/15 px-3 py-2 text-sm text-maroon">
-                    Stok masih {fmtNum(konfirmasi.stock)} barang tidak bisa dihapus. Habiskan dulu stoknya.
-                  </p>
-                ) : (
-                  <p className="mt-3 rounded-lg border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-700">
-                    HPP rata-rata ({fmtRp(konfirmasi.hpp_average)}) dan Min. stok ikut terhapus, tidak bisa
-                    dipulihkan.
-                  </p>
-                )}
-                <div className="mt-4 flex justify-end gap-2">
-                  <Dialog.Close className="inline-flex h-9 items-center rounded-lg border border-input px-3 text-[15px] hover:bg-muted">
-                    Batal
-                  </Dialog.Close>
-                  <button
-                    type="button"
-                    disabled={busy === `hapus-${konfirmasi.nama_barang ?? konfirmasi.sku}`}
-                    onClick={() => hapus(konfirmasi.nama_barang ?? konfirmasi.sku)}
-                    className="inline-flex h-9 items-center rounded-full bg-red-500 px-4 text-[15px] font-bold text-white hover:bg-red-600 focus-visible:ring-2 focus-visible:ring-red-500 focus-visible:outline-none disabled:opacity-50"
-                  >
-                    {busy === `hapus-${konfirmasi.nama_barang ?? konfirmasi.sku}` ? '...' : 'Hapus'}
-                  </button>
-                </div>
-              </>
-            )}
-          </Dialog.Popup>
-        </Dialog.Portal>
-      </Dialog.Root>
+      <KonfirmasiHapusStok item={konfirmasi} busy={busy} onClose={() => setKonfirmasi(null)} onHapus={hapus} />
+
+      <UnduhStokPusat open={unduhBuka} onClose={() => setUnduhBuka(false)} master={master} />
 
       <FormMasuk
         open={masukBuka}

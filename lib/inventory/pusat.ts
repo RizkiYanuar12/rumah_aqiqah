@@ -8,6 +8,38 @@ export type MasukResult =
   | { ok: true; sku: string; baru: boolean }
   | { ok: false; error: string; status: number }
 
+type Raw = Record<string, unknown>
+const asObj = (v: unknown): Raw => (v !== null && typeof v === 'object' ? (v as Raw) : {})
+const angkaAtauNull = (v: unknown): number | null => (v == null || v === '' ? null : Number(v))
+const teksAtauNull = (v: unknown): string | null => String(v ?? '').trim() || null
+
+// Bentuk payload barang masuk/ubah dipakai sama oleh route PUSAT & cabang.
+export function parseBarangMasuk(src: unknown) {
+  const b = asObj(src)
+  return {
+    nama_barang: String(b.nama_barang ?? ''),
+    qty: angkaAtauNull(b.qty),
+    harga_beli: angkaAtauNull(b.harga_beli),
+    satuan: teksAtauNull(b.satuan),
+    tanggal_exp: teksAtauNull(b.tanggal_exp),
+  }
+}
+
+export function parseUbahBarang(src: unknown, id_lokasi: string) {
+  const b = asObj(src)
+  return {
+    id_lokasi,
+    sku: String(b.sku ?? ''),
+    nama_barang: String(b.nama_barang ?? ''),
+    kategori: b.kategori == null ? null : String(b.kategori),
+    satuan: b.satuan == null ? null : String(b.satuan),
+    basis: b.basis == null ? null : String(b.basis),
+    stock: angkaAtauNull(b.stock),
+    hpp_average: angkaAtauNull(b.hpp_average),
+    min_stock: angkaAtauNull(b.min_stock),
+  }
+}
+
 // Catat barang masuk ke PUSAT, satu pintu untuk dua kasus:
 // - Nama cocok master → tambah stok (qty wajib, harga opsional).
 // Stok + HPP rata-rata + mutasi MASUK dikerjakan RPC barang_masuk.

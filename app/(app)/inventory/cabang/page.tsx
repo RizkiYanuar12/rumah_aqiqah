@@ -8,8 +8,8 @@ export default async function InventoryCabangPage() {
     return (
       <div className="mx-auto w-full max-w-[1600px]">
         <p className="text-[11px] font-semibold tracking-[0.2em] text-brand uppercase">Inventory</p>
-        <h1 className="mt-1 font-heading text-4xl font-semibold tracking-[-0.03em] text-maroon">Inventory Cabang</h1>
-        <span aria-hidden className="mt-2 block h-1 w-12 rounded-full bg-gradient-to-r from-brand to-emas" />
+        <h1 className="mt-1 font-heading text-4xl font-semibold tracking-[-0.03em] text-maroon">Stok Cabang</h1>
+        <span aria-hidden className="mt-2 block h-1 w-12 rounded-full bg-linier-to-r from-brand to-emas" />
         <p className="mt-3 text-sm text-red-700">Akun belum punya lokasi.</p>
       </div>
     )

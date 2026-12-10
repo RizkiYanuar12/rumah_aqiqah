@@ -1,22 +1,21 @@
 import 'server-only'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { HargaJualGridRow, HppKomponenOpt, HppKomposisiRow, HppPaket, AlternatifOpt, HppPriceView, HppPriceRow } from './hpp-types'
-import { validasiBarisGrid, pilihHargaHpp, tanggalAcuan } from './hpp-types'
+import { COA_PENDAPATAN_BY_KATEGORI, normKategori, validasiBarisGrid, tanggalAcuan, pilihAksiHpp, tanggalSebelum, pilihHargaHppKomponen, pilihHppBerikut, KATEGORI_UNIT, type HppPeriode } from './hpp-types'
 
-// Helper pure tinggal di hpp-types.ts (client-safe); re-export supaya impor server lama tetap jalan.
-export { tanggalAcuan, normKategori, pilihHargaHpp, pilihHargaJualUnit, pilihHargaJualRow, hitungHargaJualKomponen, jarakKenaOngkir, BATAS_ONGKIR_KM, kmKelebihanDekorasi, BATAS_ONGKIR_DEKORASI_KM } from './hpp-types'
-export type { HppPriceRow } from './hpp-types'
+export { tanggalAcuan } from './hpp-types'
 
-export type HppResult = { ok: true } | { ok: false; error: string; status: number }
+export type HppFail = { ok: false; error: string; status: number }
+export type HppResult = { ok: true } | HppFail
 
-const fail = (error: string, status = 400): HppResult => ({ ok: false, error, status })
+const fail = (error: string, status = 400): HppFail => ({ ok: false, error, status })
 
 
 export async function listHargaJualGrid(admin: SupabaseClient, idLokasi?: string): Promise<HargaJualGridRow[]> {
   if (!idLokasi) return []
   const { data } = await admin
     .from('harga_jual_komponen')
-    .select('hpp_components_id,tipe,porsi,harga_jual,berlaku_mulai,berlaku_sampai')
+    .select('hpp_components_id,jenis,tipe,porsi,harga_jual,berlaku_mulai,berlaku_sampai')
     .eq('id_lokasi', idLokasi)
     .order('tipe')
     .order('porsi')
@@ -33,7 +32,7 @@ export async function listHppPrice(admin: SupabaseClient, idLokasi?: string): Pr
   if (!idLokasi) return []
   const { data } = await admin
     .from('hpp_components_price')
-    .select('hpp_components_id,hpp_satuan,harga_jual,berlaku_mulai,berlaku_sampai')
+    .select('hpp_components_id,jenis,tipe,hpp_satuan,harga_jual,berlaku_mulai,berlaku_sampai')
     .eq('id_lokasi', idLokasi)
     .order('hpp_components_id')
     .order('berlaku_mulai')
@@ -54,7 +53,7 @@ export async function listHppKomponen(admin: SupabaseClient): Promise<HppKompone
   return (data ?? []) as HppKomponenOpt[]
 }
 
-// Rute B: anggota grup alternatif (aktif) — bahan selector pilihan komponen saat order.
+// Grup alternatif yang masih dipakai (NGEMIX). HEWAN cukup dipilih lewat `jenis`.
 export async function listAlternatif(admin: SupabaseClient): Promise<AlternatifOpt[]> {
   const { data } = await admin
     .from('komponen')
@@ -64,42 +63,22 @@ export async function listAlternatif(admin: SupabaseClient): Promise<AlternatifO
   return (data ?? []) as AlternatifOpt[]
 }
 
-async function bacaKomposisi(
-  admin: SupabaseClient,
-  idPaket: string,
-  idLokasi: string | undefined,
-  tanggal: string,
-): Promise<HppKomposisiRow[]> {
-  const { data: komposisi } = await admin
-    .from('paket_hpp_komponen')
-    .select('hpp_components_id,qty')
-    .eq('id_paket', idPaket)
-  if (!komposisi?.length) return []
-
-  const ids = [...new Set(komposisi.map((k) => k.hpp_components_id as string))]
-  const [{ data: komponen }, { data: harga }] = await Promise.all([
-    admin.from('komponen').select('id,nama_komponen,kategori').in('id', ids),
-    idLokasi
-      ? admin
-          .from('hpp_components_price')
-          .select('hpp_components_id,hpp_satuan,berlaku_mulai,berlaku_sampai')
-          .eq('id_lokasi', idLokasi)
-          .in('hpp_components_id', ids)
-      : Promise.resolve({ data: [] as HppPriceRow[] }),
-  ])
-
-  return komposisi
-    .map((k) => {
-      const m = (komponen ?? []).find((x) => x.id === k.hpp_components_id)
-      return {
-        hpp_components_id: k.hpp_components_id as string,
-        nama_komponen: (m?.nama_komponen ?? 'Komponen') as string,
-        kategori: (m?.kategori ?? 'LAINNYA') as string,
-        qty: Number(k.qty) || 0,
-        hpp_satuan: pilihHargaHpp(harga as HppPriceRow[] | null, k.hpp_components_id as string, tanggal),
-      }
-    })
-    .sort((a, b) => a.kategori.localeCompare(b.kategori) || a.nama_komponen.localeCompare(b.nama_komponen))
+// Daftar jenis hewan diambil dari data harga, bukan hardcoded.
+export async function listJenisHewan(admin: SupabaseClient, idLokasi?: string): Promise<string[]> {
+  if (!idLokasi) return []
+  const { data: komponen } = await admin
+    .from('komponen')
+    .select('id')
+    .eq('kategori', 'HEWAN')
+    .eq('is_active', true)
+  const ids = (komponen ?? []).map((k) => k.id as string)
+  if (!ids.length) return []
+  const { data } = await admin
+    .from('harga_jual_komponen')
+    .select('jenis')
+    .eq('id_lokasi', idLokasi)
+    .in('hpp_components_id', ids)
+  return [...new Set((data ?? []).map((r) => String(r.jenis ?? '')).filter(Boolean))].sort()
 }
 
 export async function listHppKomposisi(
@@ -108,7 +87,8 @@ export async function listHppKomposisi(
   idLokasi?: string,
   tanggal = tanggalAcuan(),
 ): Promise<HppKomposisiRow[]> {
-  return bacaKomposisi(admin, idPaket, idLokasi, tanggal)
+  const semua = await listHppPaket(admin, idLokasi, tanggal)
+  return semua.find((p) => p.id_paket === idPaket)?.rows ?? []
 }
 
 // Semua komposisi HPP sekaligus untuk form order (hindari query per paket).
@@ -123,27 +103,40 @@ export async function listHppPaket(
   if (!komposisi?.length) return []
 
   const ids = [...new Set(komposisi.map((k) => k.hpp_components_id as string))]
-  const [{ data: komponen }, { data: harga }] = await Promise.all([
+  const idPaketList = [...new Set(komposisi.map((k) => k.id_paket as string))]
+  const [{ data: komponen }, { data: paket }, { data: harga }] = await Promise.all([
     admin.from('komponen').select('id,nama_komponen,kategori').in('id', ids),
+    admin.from('paket').select('id,tipe,jenis').in('id', idPaketList),
     idLokasi
       ? admin
           .from('hpp_components_price')
-          .select('hpp_components_id,hpp_satuan,berlaku_mulai,berlaku_sampai')
+          .select('hpp_components_id,jenis,tipe,hpp_satuan,berlaku_mulai,berlaku_sampai')
           .eq('id_lokasi', idLokasi)
           .in('hpp_components_id', ids)
       : Promise.resolve({ data: [] as HppPriceRow[] }),
   ])
 
+  const paketById = new Map((paket ?? []).map((p) => [p.id as string, p]))
   const perPaket = new Map<string, HppKomposisiRow[]>()
   for (const k of komposisi) {
     const idPaket = k.id_paket as string
     const m = (komponen ?? []).find((x) => x.id === k.hpp_components_id)
+    const info = paketById.get(idPaket)
+    const kategori = (m?.kategori ?? 'LAINNYA') as string
+    const jenis = kategori === 'HEWAN' ? String(info?.jenis ?? '').trim() : ''
+    const tipe = String(info?.tipe ?? '').trim()
+    const idKomponen = k.hpp_components_id as string
+    const hppAktif = pilihHargaHppKomponen(harga as HppPriceRow[] | null, idKomponen, tanggal, kategori, jenis, tipe)
+    const berikut =
+      hppAktif > 0 ? null : pilihHppBerikut(harga as HppPriceRow[] | null, idKomponen, tanggal, kategori, jenis, tipe)
     const row: HppKomposisiRow = {
-      hpp_components_id: k.hpp_components_id as string,
+      hpp_components_id: idKomponen,
       nama_komponen: (m?.nama_komponen ?? 'Komponen') as string,
-      kategori: (m?.kategori ?? 'LAINNYA') as string,
+      kategori,
       qty: Number(k.qty) || 0,
-      hpp_satuan: pilihHargaHpp(harga as HppPriceRow[] | null, k.hpp_components_id as string, tanggal),
+      hpp_satuan: hppAktif > 0 ? hppAktif : (berikut?.hpp_satuan ?? 0),
+      belum_berlaku: !hppAktif && !!berikut,
+      berlaku_mulai: berikut?.berlaku_mulai ?? null,
     }
     const rows = perPaket.get(idPaket) ?? []
     rows.push(row)
@@ -233,13 +226,18 @@ export async function setHppPrice(
   admin: SupabaseClient,
   input: {
     hpp_components_id?: string
+    jenis?: string
+    tipe?: string
     id_lokasi?: string
     hpp_satuan?: number
     harga_jual?: number
     berlaku_mulai?: string
+    berlaku_sampai?: string | null
   },
 ): Promise<HppResult> {
   const { hpp_components_id, id_lokasi, berlaku_mulai } = input
+  const jenis = String(input.jenis ?? '').trim()
+  const tipe = String(input.tipe ?? '').trim()
   if (!hpp_components_id || !id_lokasi) return fail('Komponen dan lokasi wajib diisi')
   if (!Number.isFinite(input.hpp_satuan) || Number(input.hpp_satuan) < 0) {
     return fail('Harga HPP tidak valid')
@@ -250,6 +248,14 @@ export async function setHppPrice(
   if (!berlaku_mulai || !/^\d{4}-\d{2}-\d{2}$/.test(berlaku_mulai)) {
     return fail('Tanggal berlaku tidak valid')
   }
+  const hasSampai = input.berlaku_sampai !== undefined
+  const sampai = input.berlaku_sampai || null
+  if (sampai && !/^\d{4}-\d{2}-\d{2}$/.test(sampai)) {
+    return fail('Tanggal berakhir tidak valid')
+  }
+  if (sampai && sampai < berlaku_mulai) {
+    return fail('Tanggal berakhir tidak boleh sebelum berlaku mulai')
+  }
 
   const [{ data: komponen }, { data: lokasi }] = await Promise.all([
     admin.from('komponen').select('id').eq('id', hpp_components_id).maybeSingle(),
@@ -258,28 +264,51 @@ export async function setHppPrice(
   if (!komponen) return fail('Komponen tidak ditemukan', 404)
   if (!lokasi) return fail('Lokasi tidak ditemukan', 404)
 
-  const { data: ada } = await admin
+  const { data: periode, error: errPeriode } = await admin
     .from('hpp_components_price')
-    .select('id')
+    .select('id,berlaku_mulai,berlaku_sampai')
     .eq('hpp_components_id', hpp_components_id)
+    .eq('jenis', jenis)
+    .eq('tipe', tipe)
     .eq('id_lokasi', id_lokasi)
-    .eq('berlaku_mulai', berlaku_mulai)
-    .maybeSingle()
+  if (errPeriode) return fail(errPeriode.message, 500)
 
   const nilai: { hpp_satuan: number; harga_jual?: number } = { hpp_satuan: Number(input.hpp_satuan) }
   if (input.harga_jual != null) nilai.harga_jual = Number(input.harga_jual)
 
-  const { error } = ada
-    ? await admin
+  const aksi = pilihAksiHpp((periode ?? []) as HppPeriode[], berlaku_mulai)
+  if (aksi.aksi === 'update') {
+    for (const idPotong of aksi.potong) {
+      const { error } = await admin
         .from('hpp_components_price')
-        .update(nilai)
-        .eq('id', ada.id)
-    : await admin.from('hpp_components_price').insert({
-        hpp_components_id,
-        id_lokasi,
-        berlaku_mulai,
-        ...nilai,
-      })
+        .update({ berlaku_sampai: tanggalSebelum(berlaku_mulai) })
+        .eq('id', idPotong)
+      if (error) return fail(error.message, 500)
+    }
+    const lama = ((periode ?? []) as HppPeriode[]).find((r) => r.id === aksi.id)
+    const { error } = await admin
+      .from('hpp_components_price')
+      .update({ ...nilai, berlaku_mulai, berlaku_sampai: hasSampai ? sampai : (lama?.berlaku_sampai ?? null) })
+      .eq('id', aksi.id)
+    if (error) return fail(error.message, 500)
+    return { ok: true }
+  }
+  if (aksi.aksi === 'tutup-insert') {
+    const { error } = await admin
+      .from('hpp_components_price')
+      .update({ berlaku_sampai: aksi.tutupSampai })
+      .eq('id', aksi.tutupId)
+    if (error) return fail(error.message, 500)
+  }
+  const { error } = await admin.from('hpp_components_price').insert({
+    hpp_components_id,
+    jenis,
+    tipe,
+    id_lokasi,
+    berlaku_mulai,
+    berlaku_sampai: hasSampai ? sampai : null,
+    ...nilai,
+  })
   if (error) return fail(error.message, 500)
   return { ok: true }
 }
@@ -303,6 +332,7 @@ export async function setHargaJual(
   admin: SupabaseClient,
   input: {
     hpp_components_id?: string
+    jenis?: string
     id_lokasi?: string
     tipe?: string
     porsi?: number
@@ -322,6 +352,7 @@ export async function setHargaJual(
     .from('harga_jual_komponen')
     .select('id')
     .eq('hpp_components_id', hpp_components_id)
+    .eq('jenis', v.nilai.jenis)
     .eq('id_lokasi', id_lokasi)
     .eq('tipe', v.nilai.tipe)
     .eq('porsi', v.nilai.porsi)
@@ -344,8 +375,9 @@ export async function ubahHargaJual(
   admin: SupabaseClient,
   input: {
     hpp_components_id?: string
+    jenis?: string
     id_lokasi?: string
-    kunci_lama?: { tipe?: string; porsi?: number; berlaku_mulai?: string }
+    kunci_lama?: { jenis?: string; tipe?: string; porsi?: number; berlaku_mulai?: string }
     tipe?: string
     porsi?: number
     harga_jual?: number
@@ -365,6 +397,7 @@ export async function ubahHargaJual(
     .from('harga_jual_komponen')
     .select('id')
     .eq('hpp_components_id', hpp_components_id)
+    .eq('jenis', String(lama?.jenis ?? v.nilai.jenis).trim())
     .eq('id_lokasi', id_lokasi)
     .eq('tipe', String(lama?.tipe ?? v.nilai.tipe).trim().toUpperCase())
     .eq('porsi', Number(lama?.porsi ?? v.nilai.porsi))
@@ -375,7 +408,7 @@ export async function ubahHargaJual(
   const { error } = await admin.from('harga_jual_komponen').update({ ...v.nilai }).eq('id', ada.id)
   if (error) {
     return fail(
-      error.code === '23505' ? 'Kombinasi komponen, tipe, porsi, dan tanggal mulai sudah ada' : error.message,
+      error.code === '23505' ? 'Kombinasi komponen, jenis, tipe, porsi, dan tanggal mulai sudah ada' : error.message,
       500,
     )
   }
@@ -386,6 +419,7 @@ export async function deleteHargaJual(
   admin: SupabaseClient,
   key: {
     hpp_components_id?: string
+    jenis?: string
     id_lokasi?: string
     tipe?: string
     porsi?: number
@@ -393,6 +427,7 @@ export async function deleteHargaJual(
   },
 ): Promise<HppResult> {
   const { hpp_components_id, id_lokasi, tipe, berlaku_mulai } = key
+  const jenis = String(key.jenis ?? '').trim()
   if (!hpp_components_id || !id_lokasi || !tipe || !berlaku_mulai) return fail('Baris harga tidak lengkap')
   if (!Number.isInteger(key.porsi) || Number(key.porsi) < 1) return fail('Porsi tidak valid')
 
@@ -400,6 +435,7 @@ export async function deleteHargaJual(
     .from('harga_jual_komponen')
     .delete()
     .eq('hpp_components_id', hpp_components_id)
+    .eq('jenis', jenis)
     .eq('id_lokasi', id_lokasi)
     .eq('tipe', tipe.trim().toUpperCase())
     .eq('porsi', Number(key.porsi))
@@ -408,4 +444,117 @@ export async function deleteHargaJual(
   if (error) return fail(error.message, 500)
   if (!data?.length) return fail('Baris harga tidak ditemukan', 404)
   return { ok: true }
+}
+
+// Buat komponen master baru + HPP (hpp_components_price) + harga jual (harga_jual_komponen
+// untuk non-unit, atau kolom harga_jual di hpp_components_price untuk ONGKIR/DEKORASI/FOTOGRAFER).
+export async function createKomponenHarga(
+  admin: SupabaseClient,
+  input: {
+    nama_komponen?: string
+    kategori?: string
+    id_lokasi?: string
+    jenis?: string
+    tipe?: string
+    porsi?: number
+    hpp_satuan?: number
+    harga_jual?: number
+    berlaku_mulai?: string
+    berlaku_sampai?: string | null
+  },
+): Promise<{ ok: true; id: string } | { ok: false; error: string; status: number }> {
+  const nama = String(input.nama_komponen ?? '').trim()
+  const kategori = String(input.kategori ?? '').trim().toUpperCase()
+  const idLokasi = String(input.id_lokasi ?? '').trim()
+  if (!nama) return fail('Nama komponen wajib diisi')
+  if (!kategori) return fail('Kategori komponen wajib dipilih')
+  if (!idLokasi) return fail('Lokasi wajib dipilih')
+  if (!Number.isFinite(input.hpp_satuan) || Number(input.hpp_satuan) < 0) {
+    return fail('HPP satuan tidak valid')
+  }
+  if (!Number.isFinite(input.harga_jual) || Number(input.harga_jual) < 0) {
+    return fail('Harga jual tidak valid')
+  }
+  if (!input.berlaku_mulai || !/^\d{4}-\d{2}-\d{2}$/.test(input.berlaku_mulai)) {
+    return fail('Tanggal berlaku mulai tidak valid')
+  }
+  const sampai = input.berlaku_sampai || null
+  if (sampai && !/^\d{4}-\d{2}-\d{2}$/.test(sampai)) {
+    return fail('Tanggal berakhir tidak valid')
+  }
+  if (sampai && sampai < input.berlaku_mulai) {
+    return fail('Tanggal berakhir tidak boleh sebelum berlaku mulai')
+  }
+
+  const katNorm = normKategori(kategori)
+  const unit = KATEGORI_UNIT.has(katNorm)
+  let gridNilai: ReturnType<typeof validasiBarisGrid> | null = null
+  if (!unit) {
+    gridNilai = validasiBarisGrid({
+      jenis: input.jenis ?? '',
+      tipe: input.tipe,
+      porsi: input.porsi,
+      harga_jual: input.harga_jual,
+      berlaku_mulai: input.berlaku_mulai,
+      berlaku_sampai: sampai,
+    })
+    if ('error' in gridNilai) return fail(gridNilai.error)
+  }
+
+  const [{ data: existingList }, { data: lokasi }] = await Promise.all([
+    admin.from('komponen').select('id,nama_komponen').eq('is_active', true),
+    admin.from('lokasi').select('id_lokasi').eq('id_lokasi', idLokasi).maybeSingle(),
+  ])
+  if (!lokasi) return fail('Lokasi tidak ditemukan', 404)
+  if ((existingList ?? []).some((k) => String(k.nama_komponen ?? '').trim().toLowerCase() === nama.toLowerCase())) {
+    return fail(`Komponen "${nama}" sudah terdaftar di katalog`)
+  }
+
+  const namaCoa = COA_PENDAPATAN_BY_KATEGORI[katNorm] ?? COA_PENDAPATAN_BY_KATEGORI.LAINNYA
+  const { data: coa } = await admin.from('coa').select('id').eq('nama_coa', namaCoa).maybeSingle()
+
+  const { data: baru, error: errKomp } = await admin
+    .from('komponen')
+    .insert({
+      nama_komponen: nama,
+      kategori,
+      is_active: true,
+      coa_id: coa?.id ?? null,
+      alternatif_grup: null,
+    })
+    .select('id')
+    .single()
+  if (errKomp || !baru) return fail(errKomp?.message ?? 'Gagal menyimpan master komponen', 500)
+
+  const tipeHpp = unit ? '' : (gridNilai && 'nilai' in gridNilai ? gridNilai.nilai.tipe : '')
+  const jenisHpp = unit ? '' : (gridNilai && 'nilai' in gridNilai ? gridNilai.nilai.jenis : '')
+
+  const { error: errHpp } = await admin.from('hpp_components_price').insert({
+    hpp_components_id: baru.id,
+    jenis: jenisHpp,
+    tipe: tipeHpp,
+    id_lokasi: idLokasi,
+    hpp_satuan: Number(input.hpp_satuan),
+    ...(unit ? { harga_jual: Number(input.harga_jual) } : {}),
+    berlaku_mulai: input.berlaku_mulai,
+    berlaku_sampai: sampai,
+  })
+  if (errHpp) {
+    await admin.from('komponen').delete().eq('id', baru.id)
+    return fail(errHpp.message, 500)
+  }
+
+  if (!unit && gridNilai && 'nilai' in gridNilai) {
+    const { error: errJual } = await admin.from('harga_jual_komponen').insert({
+      hpp_components_id: baru.id,
+      id_lokasi: idLokasi,
+      ...gridNilai.nilai,
+    })
+    if (errJual) {
+      await admin.from('komponen').delete().eq('id', baru.id)
+      return fail(errJual.message, 500)
+    }
+  }
+
+  return { ok: true, id: baru.id as string }
 }

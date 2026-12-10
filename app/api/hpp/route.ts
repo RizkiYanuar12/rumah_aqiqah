@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server'
-import { bolehSemuaLokasi, requireApiRole } from '@/lib/auth/auth'
+import { bolehSemuaLokasi, lokasiDari, requireApiRole } from '@/lib/auth/auth'
 import { createAdminClient } from '@/lib/supabase/admin'
 import {
   addHppKomposisi,
@@ -61,11 +61,7 @@ export async function PUT(req: Request) {
   if ('error' in auth) return NextResponse.json({ error: auth.error }, { status: auth.status })
 
   const body = await req.json().catch(() => null)
-  const idLokasi = bolehSemuaLokasi(auth.role)
-    ? typeof body?.id_lokasi === 'string'
-      ? body.id_lokasi
-      : undefined
-    : auth.idLokasi
+  const idLokasi = lokasiDari(auth, body)
   if (!idLokasi) {
     return NextResponse.json(
       { error: bolehSemuaLokasi(auth.role) ? 'Lokasi wajib dipilih' : 'Akun tidak punya lokasi' },
@@ -75,10 +71,13 @@ export async function PUT(req: Request) {
 
   const r = await setHppPrice(createAdminClient(), {
     hpp_components_id: body?.hpp_components_id,
+    jenis: body?.jenis,
+    tipe: body?.tipe,
     id_lokasi: idLokasi,
     hpp_satuan: Number(body?.hpp_satuan),
     harga_jual: body?.harga_jual == null ? undefined : Number(body.harga_jual),
     berlaku_mulai: body?.berlaku_mulai,
+    berlaku_sampai: body?.berlaku_sampai,
   })
   if (!r.ok) return NextResponse.json({ error: r.error }, { status: r.status })
   return NextResponse.json({ ok: true })

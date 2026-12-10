@@ -1,5 +1,6 @@
 import 'server-only'
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { isEmailValid } from '@/lib/closing'
 import {
     batalVa,
     buatVa,
@@ -8,6 +9,7 @@ import {
     verifikasiTokenNotifikasi,
 } from './nicepay'
 import type { PembayaranRow, Tagihan, KodeBayar, HasilBayar, HasilCek, HasilVa, NotifikasiVa, VaBank } from './types'
+import { buatReferenceGateway } from './reference'
 
 const PEMBAYARAN_COLUMNS =
     'id_bayar,order_id,jenis_transaksi,status_payment,sumber,total_bayar,va_number,gateway_ref,raw_payload,nama_pembayar,nama_bank,bank_tujuan,created_at'
@@ -21,14 +23,6 @@ type OrderBilling = {
 // menghasilkan kunci yang sama (tidak dobel catat).
 export function gatewayRefTrx(tXid: string): string {
     return `trx:${tXid}`
-}
-
-// NICEPAY referenceNo mengidentifikasi satu percobaan VA, bukan seluruh order.
-// Panjang maksimum 40 karakter; bigint + prefix + 12 hex tetap di bawah batas.
-function buatReferenceGateway(): string {
-    // UUID 128-bit dikonversi ke desimal: hanya angka dan unik per percobaan.
-    // Panjang maksimum 39 digit, masih di bawah batas referenceNo 40 karakter.
-    return BigInt(`0x${crypto.randomUUID().replaceAll('-', '')}`).toString(10)
 }
 
 type HasilTutupVa = {
@@ -61,6 +55,12 @@ export async function tutupVaAktif(
     reason = 'Pesanan Lunas',
     opsi: { setelahBayar?: boolean } = {},
 ): Promise<HasilTutupVa> {
+    if (!va.va_number) {
+        await tandaiVaInvalid(admin, va.id_bayar)
+        await tandaiGatewayCancelled(admin, va.id_bayar)
+        return { ok: true, code: 'OK' }
+    }
+
     const tXid = String(va.raw_payload?.tXid ?? va.gateway_ref?.replace('va:', '') ?? '')
     if (!tXid) {
         await tandaiVaInvalid(admin, va.id_bayar)
@@ -188,7 +188,7 @@ async function dataBilling(admin: SupabaseClient, order: OrderBilling) {
     return {
         name: closing?.nama_customer ?? 'Customer',
         phone: closing?.no_hp ?? '',
-        email: closing?.email_customer ?? '',
+        email: closing?.email_customer?.trim() ?? '',
         address: closing?.alamat ?? '',
         city: closing?.kota ?? lokasi?.nama ?? '',
         // billingState wajib non-kosong di NICEPAY; pakai nama cabang
@@ -226,6 +226,18 @@ export async function buatVirtualAccount(
     }
     if (diminta > tagihanAwal.sisaBayar) {
         return { ok: false, code: 'LEBIH_BAYAR', message: 'Nominal VA melebihi sisa tagihan' }
+    }
+
+    const billing = await dataBilling(admin, order as OrderBilling)
+    // NICEPAY menolak billingEmail kosong (9018). Order lama bisa belum punya
+    // email karena dulu opsional; minta staff melengkapinya sebelum buat VA.
+    // Dicek sebelum VA lama dibatalkan agar VA aktif tidak hilang sia-sia.
+    if (!isEmailValid(billing.email)) {
+        return {
+            ok: false,
+            code: 'EMAIL_CUSTOMER_KOSONG',
+            message: 'Email customer belum valid. Lengkapi di Ubah Pesanan lalu buat VA lagi.',
+        }
     }
 
     let replaced = false
@@ -272,8 +284,7 @@ export async function buatVirtualAccount(
         return { ok: false, code: 'LEBIH_BAYAR', message: 'Nominal VA melebihi sisa tagihan' }
     }
 
-    const billing = await dataBilling(admin, order as OrderBilling)
-    const referenceNo = buatReferenceGateway()
+    const referenceNo = buatReferenceGateway(orderId)
     // Payload lengkap (tanpa merchantToken): kegagalan NICEPAY harus bisa
     // didiagnosis dari DB, bukan hanya dari resultMsg generik.
     const requestPayload = {

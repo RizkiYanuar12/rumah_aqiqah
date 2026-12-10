@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server'
-import { requireApiRole } from '@/lib/auth/auth'
+import { requireApiRole, lokasiDari } from '@/lib/auth/auth'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { hapusPaket, setPaketAktif, tambahPaket } from '@/lib/resep'
 
@@ -28,7 +28,7 @@ export async function POST(req: Request) {
     jumlah_hewan: jumlahHewan,
     hpp,
     resep,
-  }, auth.idLokasi)
+  }, lokasiDari(auth, body))
   if (!r.ok) return NextResponse.json({ error: r.error }, { status: r.status })
   return NextResponse.json({ ok: true, id: r.id })
 }

@@ -12,7 +12,7 @@ export async function GET() {
   const admin = createAdminClient()
   let q = admin
     .from('pengajuan')
-    .select('batch_id,batch_date,id_lokasi,status,created_by,created_at,sku,qty,nama_barang')
+    .select('batch_id,batch_date,id_lokasi,status,created_by,created_at,sku,qty,qty_disetujui,qty_dikirim,qty_diterima,nama_barang')
     .order('created_at', { ascending: false })
     .limit(200)
   if (['cso', 'branch_manager'].includes(auth.role)) {

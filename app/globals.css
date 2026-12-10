@@ -147,42 +147,47 @@
   }
 }
 
-/* Cetak surat: hanya lembar [data-surat] yang tampil (Unduh PDF = print browser). */
+/* Cetak: hanya dokumen [data-cetak] yang tampil; wrapper dialog kembali ke alur normal. */
 @media print {
   @page {
     size: A4;
     margin: 12mm;
   }
-  body * {
-    visibility: hidden;
+
+  body :not([data-cetak]):not([data-cetak] *):not(:has([data-cetak])) {
+    display: none !important;
   }
-  [data-surat],
-  [data-surat] *,
-  [data-po-hewan],
-  [data-po-hewan] *,
-  [data-po-masak],
-  [data-po-masak] * {
-    visibility: visible;
+
+  main:has([data-cetak]) {
+    padding: 0 !important;
   }
-  [data-surat],
-  [data-po-hewan],
-  [data-po-masak] {
-    position: absolute;
-    top: 0;
-    left: 0;
-    margin: 0;
-    width: 100%;
-    max-width: none;
-    max-height: none;
-    overflow: visible;
-    border: 0;
-    border-radius: 0;
-    box-shadow: none;
-    background: #fff;
+
+  [data-cetak-wrapper] {
+    position: static !important;
+    inset: auto !important;
+    display: block !important;
+    width: auto !important;
+    max-width: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    background: transparent !important;
   }
-  [data-surat] .no-print,
-  [data-po-hewan] .no-print,
-  [data-po-masak] .no-print {
-    display: none;
+
+  [data-cetak] {
+    position: static !important;
+    width: 100% !important;
+    max-width: none !important;
+    max-height: none !important;
+    height: auto !important;
+    margin: 0 !important;
+    overflow: visible !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    background: #fff !important;
+  }
+
+  [data-cetak] .no-print {
+    display: none !important;
   }
 }

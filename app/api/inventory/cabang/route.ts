@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server'
 import { requireApiRole } from '@/lib/auth/auth'
 import { createAdminClient } from '@/lib/supabase/admin'
-import { catatMasuk, hapusStokLokasi, ubahBarangLokasi } from '@/lib/inventory/pusat'
+import { catatMasuk, hapusStokLokasi, parseBarangMasuk, parseUbahBarang, ubahBarangLokasi } from '@/lib/inventory/pusat'
 
 // GET /api/inventory/cabang
 export async function GET(req: Request) {
@@ -50,15 +50,9 @@ export async function POST(req: Request) {
     if (!auth.idLokasi) return NextResponse.json({ error: 'Akun belum punya lokasi' }, { status: 400 })
 
     const body = await req.json().catch(() => null)
-    const rawQty = body?.qty
-    const rawHarga = body?.harga_beli
     const result = await catatMasuk(await createAdminClient(), {
+        ...parseBarangMasuk(body),
         id_lokasi: auth.idLokasi,
-        nama_barang: String(body?.nama_barang ?? ''),
-        qty: rawQty == null || rawQty === '' ? null : Number(rawQty),
-        harga_beli: rawHarga == null || rawHarga === '' ? null : Number(rawHarga),
-        satuan: String(body?.satuan ?? '').trim() || null,
-        tanggal_exp: String(body?.tanggal_exp ?? '').trim() || null,
     })
     if (!result.ok) return NextResponse.json({ error: result.error }, { status: result.status })
     return NextResponse.json(result, { status: 201 })
@@ -71,17 +65,7 @@ export async function PATCH(req: Request) {
     if (!auth.idLokasi) return NextResponse.json({ error: 'Akun belum punya lokasi' }, { status: 400 })
 
     const body = await req.json().catch(() => null)
-    const result = await ubahBarangLokasi(await createAdminClient(), {
-        id_lokasi: auth.idLokasi,
-        sku: String(body?.sku ?? ''),
-        nama_barang: String(body?.nama_barang ?? ''),
-        kategori: body?.kategori == null ? null : String(body.kategori),
-        satuan: body?.satuan == null ? null : String(body.satuan),
-        basis: body?.basis == null ? null : String(body.basis),
-        stock: body?.stock == null || body.stock === '' ? null : Number(body.stock),
-        hpp_average: body?.hpp_average == null || body.hpp_average === '' ? null : Number(body.hpp_average),
-        min_stock: body?.min_stock == null || body.min_stock === '' ? null : Number(body.min_stock),
-    })
+    const result = await ubahBarangLokasi(await createAdminClient(), parseUbahBarang(body, auth.idLokasi))
     if (!result.ok) return NextResponse.json({ error: result.error }, { status: result.status })
     return NextResponse.json(result)
 }

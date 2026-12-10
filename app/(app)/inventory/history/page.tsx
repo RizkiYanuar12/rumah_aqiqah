@@ -1,6 +1,7 @@
 import { requireRole } from '@/lib/auth/auth'
 import { createAdminClient } from '@/lib/supabase/admin'
 import DaftarPengajuan, { type PengajuanRow } from './daftar-pengajuan'
+import { type EkspedisiOpt } from '@/lib/inventory/ekspedisi'
 
 export default async function PengajuanPage({
   searchParams,
@@ -13,7 +14,7 @@ export default async function PengajuanPage({
 
   let q = admin
     .from('pengajuan')
-    .select('batch_id,batch_date,id_lokasi,status,created_at,sku,qty,nama_barang,alasan_tolak,ditolak_oleh,ditolak_at')
+    .select('batch_id,batch_date,id_lokasi,status,created_at,sku,qty,qty_disetujui,qty_dikirim,qty_diterima,nama_barang,alasan_tolak,ditolak_oleh,ditolak_at')
     .order('created_at', { ascending: false })
     .limit(200)
   if (role === 'cso' || role === 'branch_manager') {
@@ -59,12 +60,18 @@ export default async function PengajuanPage({
     created_at: string
     sku: string
     qty: number
+    qty_disetujui: number | null
+    qty_dikirim: number | null
+    qty_diterima: number | null
     nama_barang: string | null
     alasan_tolak: string | null
     ditolak_oleh: string | null
     ditolak_at: string | null
   }[]).map((r) => ({
     ...r,
+    qty_disetujui: Number(r.qty_disetujui ?? 0),
+    qty_dikirim: Number(r.qty_dikirim ?? 0),
+    qty_diterima: Number(r.qty_diterima ?? 0),
     nama_lokasi: namaLokasi.get(r.id_lokasi) ?? r.id_lokasi,
     nama_penolak: null,
   }))
@@ -74,7 +81,7 @@ export default async function PengajuanPage({
   await Promise.all(
     idsPenolak.map(async (id) => {
       const { data: authUser } = await admin.auth.admin.getUserById(id)
-      if (authUser?.user) namaPenolak.set(id, authUser.user.email ?? id.slice(0, 8))
+      if (authUser?.user) namaPenolak.set(id, authUser.user.user_metadata?.display_name ?? id.slice(0, 8))
     }),
   )
   for (const r of rows) {
@@ -92,12 +99,33 @@ export default async function PengajuanPage({
     }
   }
 
+  const kategoriMap: Record<string, string> = {}
+  const skuSemua = [...new Set(rows.map((r) => r.sku).filter(Boolean))]
+  if (skuSemua.length) {
+    const { data: inv } = await admin.from('inventory').select('sku,kategori').in('sku', skuSemua)
+    for (const v of (inv ?? []) as { sku: string; kategori: string | null }[]) {
+      kategoriMap[v.sku] = v.kategori ?? ''
+    }
+  }
+
+  let daftarEkspedisi: EkspedisiOpt[] = []
+  if (role === 'inventory') {
+    const { data: ekspedisi } = await admin
+      .from('ekspedisi')
+      .select('id,nama,no_hp')
+      .eq('is_active', true)
+      .order('nama')
+    daftarEkspedisi = (ekspedisi ?? []) as EkspedisiOpt[]
+  }
+
   return (
     <DaftarPengajuan
       initialRows={rows as never}
       mode={role === 'inventory' ? 'pusat' : 'cabang'}
       namaLokasi={role === 'inventory' ? 'Gudang Pusat' : (namaLokasi.get(idLokasi!) ?? idLokasi!)}
       stokPusat={stokPusat}
+      kategoriMap={kategoriMap}
+      daftarEkspedisi={daftarEkspedisi}
       initialBatch={batch?.trim() || null}
     />
   )

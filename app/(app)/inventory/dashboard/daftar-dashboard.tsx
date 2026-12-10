@@ -42,6 +42,7 @@ const PILL_PENGAJUAN: Record<string, string> = {
   DIAJUKAN: 'border-emas/70 bg-emas/15 text-maroon',
   DISETUJUI: 'border-green-300 bg-green-50 text-green-700',
   DIKIRIM: 'border-[#133fed]/70 bg-[#133fed]/15 text-[#133fed]',
+  DITERIMA_SEBAGIAN: 'border-teal-300 bg-teal-50 text-teal-700',
   DITERIMA: 'border-teal-300 bg-teal-50 text-teal-700',
   DITOLAK: 'border-red-300 bg-red-50 text-red-700',
 }
@@ -178,8 +179,8 @@ export default function DaftarDashboard({
                   type="search"
                   value={q}
                   onChange={(e) => setQ(e.target.value)}
-                  placeholder="Cari barang, SKU, cabang, batch…"
-                  className={`${inputCls} w-full sm:w-64`}
+                  placeholder="Cari barang, SKU, cabang, batch"
+                  className={`${inputCls} w-full sm:w-68`}
                 />
               </label>
             </div>

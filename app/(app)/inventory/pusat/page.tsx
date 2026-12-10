@@ -9,8 +9,8 @@ export default async function StockPage() {
   const [{ data: items }, { data: mutasi }, { data: master }] =
     await Promise.all([
       admin
-        .from('v_stock')
-        .select('sku,nama_barang,kategori,satuan,stock,min_stock,hpp_average,is_low')
+        .from('v_stok_tersedia')
+        .select('sku,nama_barang,kategori,satuan,stock,hold_qty,stock_tersedia,min_stock,hpp_average,is_low')
         .eq('id_lokasi', 'PUSAT')
         .order('nama_barang')
         .limit(200),

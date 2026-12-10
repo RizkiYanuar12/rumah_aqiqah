@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server'
 import { requireApiRole } from '@/lib/auth/auth'
 import { createAdminClient } from '@/lib/supabase/admin'
-import { catatMasuk, hapusStokLokasi, ubahBarangLokasi, ubahMinStock } from '@/lib/inventory/pusat'
+import { catatMasuk, hapusStokLokasi, parseBarangMasuk, parseUbahBarang, ubahBarangLokasi, ubahMinStock } from '@/lib/inventory/pusat'
 
 // GET /api/inventory/pusat
 export async function GET() {
@@ -47,17 +47,10 @@ export async function POST(req: Request) {
     const sukses: { nama: string; sku: string; baru: boolean }[] = []
     const gagal: { baris: number; nama: string; error: string }[] = []
     for (const [i, it] of body.items.entries()) {
-      const qty = it?.qty == null || it.qty === '' ? null : Number(it.qty)
-      const harga = it?.harga_beli == null || it.harga_beli === '' ? null : Number(it.harga_beli)
-      const hasil = await catatMasuk(admin, {
-        nama_barang: String(it?.nama_barang ?? ''),
-        qty,
-        harga_beli: harga,
-        satuan: it?.satuan ? String(it.satuan) : null,
-        tanggal_exp: it?.tanggal_exp ? String(it.tanggal_exp) : null,
-      })
-      if (hasil.ok) sukses.push({ nama: String(it?.nama_barang ?? ''), sku: hasil.sku, baru: hasil.baru })
-      else gagal.push({ baris: i + 1, nama: String(it?.nama_barang ?? ''), error: hasil.error })
+      const input = parseBarangMasuk(it)
+      const hasil = await catatMasuk(admin, input)
+      if (hasil.ok) sukses.push({ nama: input.nama_barang, sku: hasil.sku, baru: hasil.baru })
+      else gagal.push({ baris: i + 1, nama: input.nama_barang, error: hasil.error })
     }
     if (!sukses.length) {
       return NextResponse.json({ error: gagal[0]?.error ?? 'Gagal catat barang masuk', gagal }, { status: 400 })
@@ -65,15 +58,7 @@ export async function POST(req: Request) {
     return NextResponse.json({ ok: true, sukses, gagal }, { status: 201 })
   }
 
-  const rawQty = body?.qty
-  const rawHarga = body?.harga_beli
-  const result = await catatMasuk(admin, {
-    nama_barang: String(body?.nama_barang ?? ''),
-    qty: rawQty == null || rawQty === '' ? null : Number(rawQty),
-    harga_beli: rawHarga == null || rawHarga === '' ? null : Number(rawHarga),
-    satuan: body?.satuan ? String(body.satuan) : null,
-    tanggal_exp: body?.tanggal_exp ? String(body.tanggal_exp) : null,
-  })
+  const result = await catatMasuk(admin, parseBarangMasuk(body))
   if (!result.ok) return NextResponse.json({ error: result.error }, { status: result.status })
   return NextResponse.json(result, { status: 201 })
 }
@@ -87,18 +72,7 @@ export async function PATCH(req: Request) {
   const admin = createAdminClient()
 
   if (body?.sku) {
-    const result = await ubahBarangLokasi(admin, {
-      id_lokasi: 'PUSAT',
-      sku: String(body.sku ?? ''),
-      nama_barang: String(body?.nama_barang ?? ''),
-      kategori: body?.kategori == null ? null : String(body.kategori),
-      satuan: body?.satuan == null ? null : String(body.satuan),
-      basis: body?.basis == null ? null : String(body.basis),
-      stock: body?.stock == null || body.stock === '' ? null : Number(body.stock),
-      hpp_average:
-        body?.hpp_average == null || body.hpp_average === '' ? null : Number(body.hpp_average),
-      min_stock: body?.min_stock == null || body.min_stock === '' ? null : Number(body.min_stock),
-    })
+    const result = await ubahBarangLokasi(admin, parseUbahBarang(body, 'PUSAT'))
     if (!result.ok) return NextResponse.json({ error: result.error }, { status: result.status })
     return NextResponse.json(result)
   }

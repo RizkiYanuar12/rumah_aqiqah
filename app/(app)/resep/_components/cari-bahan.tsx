@@ -18,9 +18,11 @@ const btnMarun =
 export default function CariBahan({
   onTambah,
   label = 'Tambah',
+  lokasi,
 }: {
   onTambah: (sku: string, hit: BahanHit | null) => Promise<void> | void
   label?: string
+  lokasi?: string
 }) {
   const [sku, setSku] = useState('')
   const [hit, setHit] = useState<BahanHit | null>(null)
@@ -53,7 +55,10 @@ export default function CariBahan({
     const my = ++seq.current
     timer.current = setTimeout(async () => {
       try {
-        const res = await fetch(`/api/inventory/search?q=${encodeURIComponent(k)}&limit=10`)
+        const qLokasi = lokasi ? `&lokasi=${encodeURIComponent(lokasi)}` : ''
+        const res = await fetch(
+          `/api/inventory/search?q=${encodeURIComponent(k)}&limit=10${qLokasi}`,
+        )
         const j = await res.json().catch(() => null)
         if (my !== seq.current) return
         if (!res.ok) throw new Error(j?.error ?? `Gagal (${res.status})`)

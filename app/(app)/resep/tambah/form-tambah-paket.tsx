@@ -133,10 +133,12 @@ function SelectField({
 
 function SkuBaris({
   baris,
+  lokasi,
   onChange,
   onHapus,
 }: {
   baris: Baris
+  lokasi?: string
   onChange: (b: Baris) => void
   onHapus: () => void
 }) {
@@ -166,7 +168,10 @@ function SkuBaris({
     const my = ++seq.current
     timer.current = setTimeout(async () => {
       try {
-        const res = await fetch(`/api/inventory/search?q=${encodeURIComponent(k)}&limit=10`)
+        const qLokasi = lokasi ? `&lokasi=${encodeURIComponent(lokasi)}` : ''
+        const res = await fetch(
+          `/api/inventory/search?q=${encodeURIComponent(k)}&limit=10${qLokasi}`,
+        )
         const j = await res.json().catch(() => null)
         if (my !== seq.current) return
         if (!res.ok) throw new Error(j?.error ?? `Gagal (${res.status})`)
@@ -281,7 +286,7 @@ function SkuBaris({
   )
 }
 
-export default function FormTambahPaket() {
+export default function FormTambahPaket({ lokasi }: { lokasi?: string }) {
   const router = useRouter()
   const [v, setV] = useState({
     nama_paket: '',
@@ -361,6 +366,7 @@ export default function FormTambahPaket() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          id_lokasi: lokasi,
           nama_paket: v.nama_paket.trim(),
           harga: Number(v.harga),
           tipe: v.tipe.trim(),
@@ -374,7 +380,7 @@ export default function FormTambahPaket() {
       })
       const j = await res.json().catch(() => null)
       if (!res.ok || !j?.id) throw new Error(j?.error ?? `Gagal (${res.status})`)
-      router.push(`/resep/${j.id}`)
+      router.push(`/resep/${j.id}${lokasi ? `?lokasi=${encodeURIComponent(lokasi)}` : ''}`)
     } catch (e) {
       setErr(e instanceof Error ? e.message : 'Gagal menyimpan paket')
       setBusy(false)
@@ -517,6 +523,7 @@ export default function FormTambahPaket() {
                 <SkuBaris
                   key={r.key}
                   baris={r}
+                  lokasi={lokasi}
                   onChange={ubahBaris}
                   onHapus={() => hapusBaris(r.key)}
                 />
@@ -552,7 +559,10 @@ export default function FormTambahPaket() {
             Paket baru otomatis aktif dan langsung tampil di daftar resep.
           </p>
           <div className="flex gap-2">
-            <Link href="/resep" className={btnGhost}>
+            <Link
+              href={`/resep${lokasi ? `?lokasi=${encodeURIComponent(lokasi)}` : ''}`}
+              className={btnGhost}
+            >
               Batal
             </Link>
             <button type="button" disabled={busy} onClick={simpan} className={btnMarun}>

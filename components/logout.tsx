@@ -1,12 +1,12 @@
-import { buttonVariants } from '@/components/ui/button';
-import { cn } from 'cn';
+import { LogOut } from 'lucide-react'
 
-export default function LogoutButton(){
+export default function LogoutButton() {
     return (
         <a
             href='/login'
-            className={cn(buttonVariants({variant:'secondary', size:'sm'}), 'hover:bg-brand hover:text-white hover:font-semibold')}
+            className='inline-flex h-9 items-center gap-1.5 rounded-lg border border-input px-3 text-sm font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-maroon'
         >
+            <LogOut className='size-4' aria-hidden />
             Logout
         </a>
     )

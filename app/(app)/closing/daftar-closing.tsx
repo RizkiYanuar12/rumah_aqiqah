@@ -2,7 +2,7 @@
 import { Fragment, useMemo, useState } from 'react'
 import Link from 'next/link'
 import { Card, CardContent } from '@/components/ui/card'
-import { tenggatLabel, statusClosing } from '@/lib/closing'
+import { tenggatLabel, statusClosing, ekorOrder } from '@/lib/closing'
 import { fmtDate, fmtRp } from '@/lib/utils/format'
 import type { PembayaranRow, Tagihan } from '@/lib/payments/types'
 import { ChevronDown, ChevronUp, Clock, Plus, Search, UserPlus, Users } from 'lucide-react'
@@ -165,12 +165,7 @@ export default function DaftarClosing({
         piutang += sisa
         if (tg?.statusBayar === 'LUNAS') lunas += 1
         nOrder += 1
-        ekor += (o.order_lines ?? [])
-          .filter((li) => li.kategori === 'PAKET')
-          .reduce((a, li) => {
-            const p = Array.isArray(li.paket) ? (li.paket[0] ?? null) : (li.paket ?? null)
-            return a + Number(li.qty) * Number(p?.jumlah_hewan ?? 0)
-          }, 0)
+        ekor += ekorOrder(o.order_lines)
       }
     }
     return { nilai, terbayar, piutang, ekor, lunas, nOrder }
@@ -212,33 +207,30 @@ export default function DaftarClosing({
     <div className="mx-auto w-full max-w-[1600px] space-y-5">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div className="min-w-0">
-          <p className="text-[11px] font-semibold tracking-[0.2em] text-brand uppercase">
+          <p className="text-[11px] font-semibold tracking-[0.2em] text-muted-foreground uppercase">
             CRM · {namaLokasi}
           </p>
-          <h1 className="mt-1 font-heading text-4xl font-semibold tracking-[-0.03em] text-maroon">
+          <h1 className="mt-1 font-heading text-3xl font-semibold tracking-[-0.03em] text-maroon sm:text-4xl">
             Selamat Datang, {namaUser}
           </h1>
-          <span aria-hidden className="mt-2 block h-1 w-12 rounded-full bg-linear-to-r from-brand to-emas" />
-          <p className="mt-3 max-w-xl text-sm text-muted-foreground">
+          <p className="mt-2 max-w-xl text-sm text-muted-foreground">
             Lead yang sudah closing, siap diteruskan ke CSO dan diproses menjadi order.
           </p>
-          <div className="mt-3 flex flex-wrap items-center gap-2 text-sm">
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-maroon/10 bg-white px-3 py-1 font-medium text-maroon tabular-nums">
-              <Users className="size-3.5 text-brand" aria-hidden />
-              {counts.total} closing
-            </span>
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-brand/15 bg-brand/5 px-3 py-1 font-medium text-brand tabular-nums">
-              <UserPlus className="size-3.5" aria-hidden />
-              {counts.BARU} baru
-            </span>
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-emas/30 bg-emas/10 px-3 py-1 font-medium text-maroon tabular-nums">
-              <Clock className="size-3.5" aria-hidden />
-              {counts.DIPROSES} diproses
-            </span>
-          </div>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <label htmlFor="urut" className="text-sm text-muted-foreground">Urutkan</label>
+        <div className="flex flex-wrap items-center gap-2 text-sm">
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-maroon/10 bg-white px-3 py-1 font-medium text-maroon tabular-nums">
+            <Users className="size-3.5 text-brand" aria-hidden />
+            {counts.total} closing
+          </span>
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-brand/15 bg-brand/5 px-3 py-1 font-medium text-brand tabular-nums">
+            <UserPlus className="size-3.5" aria-hidden />
+            {counts.BARU} baru
+          </span>
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-emas/30 bg-emas/10 px-3 py-1 font-medium text-maroon tabular-nums">
+            <Clock className="size-3.5" aria-hidden />
+            {counts.DIPROSES} diproses
+          </span>
+          <label htmlFor="urut" className="ml-1 text-sm text-muted-foreground">Urutkan</label>
           <select
             id="urut"
             value={sort}
@@ -324,7 +316,7 @@ export default function DaftarClosing({
         <div
           role="tablist"
           aria-label="Filter status closing"
-          className="-mx-1 flex gap-1 overflow-x-auto px-1 sm:mx-0 sm:px-0"
+          className="-mx-1 flex gap-1 overflow-x-auto px-1 sm:mx-0 sm:ml-auto sm:px-0"
         >
           {tabs.map((t) => {
             const active = filter === t.key
@@ -337,7 +329,7 @@ export default function DaftarClosing({
                 onClick={() => setFilter(t.key)}
                 className={`inline-flex h-10 shrink-0 items-center gap-1.5 rounded-full px-3.5 text-[14px] whitespace-nowrap transition-colors focus-visible:ring-2 focus-visible:ring-emas focus-visible:outline-none ${
                   active
-                    ? 'bg-brand font-semibold text-white shadow-sm'
+                    ? 'bg-maroon font-semibold text-white shadow-sm'
                     : 'font-medium text-muted-foreground hover:bg-maroon/5 hover:text-maroon'
                 }`}
               >

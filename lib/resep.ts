@@ -2,33 +2,13 @@ import 'server-only'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { mapHargaPaket } from './harga-paket'
 import { tanggalAcuan } from './hpp'
+import type { ResepPaket } from './resep-types'
 
 export type ResepDigunakan = {
     id_paket: string
     sku: string
 }
 
-export type ResepRow = {
-    id_paket: string
-    sku: string
-    nama_barang: string
-    basis: 'PORSI' | 'ANAK' | 'PAKET'
-    satuan: string | null
-    stock: number
-}
-
-export type ResepPaket = {
-    id_paket: string
-    nama_paket: string
-    tipe: string
-    anak: string
-    jenis: string
-    porsi: number
-    harga: number
-    kategori: string
-    is_active: boolean
-    rows: ResepRow[]
-}
 
 export type ResepResult = { ok: true } | { ok: false; error: string; status: number }
 
@@ -215,11 +195,11 @@ export async function listResep(
     const [{ data: master }, stockRes] = await Promise.all([
         admin.from('inventory').select('sku,nama_barang,satuan,basis').in('sku', skus),
         idLokasi
-            ? admin.from('v_stock').select('sku,stock').eq('id_lokasi', idLokasi).in('sku', skus)
-            : Promise.resolve({ data: null as { sku: string; stock: number }[] | null, error: null }),
+            ? admin.from('v_stok_tersedia').select('sku,stock_tersedia').eq('id_lokasi', idLokasi).in('sku', skus)
+            : Promise.resolve({ data: null as { sku: string; stock_tersedia: number }[] | null, error: null }),
     ])
     const stok = new Map<string, number>(
-        ((stockRes.data ?? []) as { sku: string; stock: number }[]).map((s) => [s.sku, Number(s.stock) || 0]),
+        ((stockRes.data ?? []) as { sku: string; stock_tersedia: number }[]).map((s) => [s.sku, Number(s.stock_tersedia) || 0]),
     )
 
     return paket.map((p) => ({

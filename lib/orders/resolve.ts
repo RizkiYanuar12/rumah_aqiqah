@@ -2,7 +2,7 @@ import 'server-only'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { TIPE_BAYAR, METODE_PEMBAYARAN } from './status'
 import { listAdditionalUpgrade } from './addons'
-import { hitungHargaJualKomponen, jarakKenaOngkir, kmKelebihanDekorasi, normKategori, pilihHargaHpp, pilihHargaJualUnit, tanggalAcuan, type HppPriceRow } from '../hpp'
+import { adalahOngkirHewan, hargaOngkirHewan, hitungHargaJualKomponen, jarakKenaOngkir, kmKelebihanDekorasi, normKategori, pilihHargaHpp, pilihHargaHppKomponen, pilihHargaJualUnit, tanggalAcuan, type HppPriceRow } from '../hpp-types'
 import { mapHargaPaket } from '../harga-paket'
 import type { HargaJualGridRow } from '../hpp-types'
 import type { LineComponent, RincianIn, RincianOk } from './types'
@@ -14,8 +14,9 @@ export async function resolveRincian(
   input: RincianIn,
   idLokasi?: string,
   checkStock = true,
-  // Stok yang sudah dipegang order ini (path edit): validasi hanya selisihnya,
-  // agar ubah-tanpa-naik-qty tidak ditolak stok yang sedang ia pegang sendiri.
+  // v_stok_tersedia sudah mengurangi cadangan order belum rilis, termasuk order
+  // yang sedang diedit. oldHeld menambahkan cadangan sendiri agar validasi hanya
+  // memeriksa selisih perubahan.
   oldHeld?: Map<string, number>,
   // Add-on lama yang sudah dinonaktifkan tetap boleh dipertahankan saat edit.
   allowedAddonIds?: Set<string>,
@@ -31,8 +32,12 @@ export async function resolveRincian(
   if (!(input.diskon >= 0)) return bad('Diskon tidak valid')
   const jarakHewan = input.jarak_kirim_hewan ?? null
   const jarakDekorasi = input.jarak_kirim_dekorasi ?? null
+  const ongkirHewanManual = input.ongkir_nominal_hewan ?? null
   if (jarakHewan != null && (!Number.isFinite(jarakHewan) || jarakHewan < 0)) return bad('Jarak kirim hewan tidak valid')
   if (jarakDekorasi != null && (!Number.isFinite(jarakDekorasi) || jarakDekorasi < 0)) return bad('Jarak kirim dekorasi tidak valid')
+  if (ongkirHewanManual != null && (!Number.isFinite(ongkirHewanManual) || ongkirHewanManual < 0)) {
+    return bad('Nominal ongkir hewan tidak valid')
+  }
 
   // Custom: daftar komponen eksplisit menggantikan komposisi paket.
   const komponenCustom: { hpp_components_id: string; qty: number }[] = []
@@ -60,6 +65,7 @@ export async function resolveRincian(
   // Custom tidak butuh harga paket (total = Σ harga komponen).
   if (!modeCustom && hargaPaket == null) return bad('Harga paket belum diatur untuk cabang ini')
   const paketMaster = { ...paketRow, harga: hargaPaket ?? 0 }
+  const jenisHewan = String(input.jenis_hewan ?? paketRow.jenis ?? '').trim()
   const porsiCustom = input.porsi_custom ?? (Number(paketRow.porsi) || 0)
   if (modeCustom && (!Number.isInteger(porsiCustom) || porsiCustom < 1)) {
     return bad('Porsi custom harus bilangan bulat ≥ 1')
@@ -103,17 +109,18 @@ export async function resolveRincian(
     }
     if (!modeCustom && input.pilihan_komponen?.length) {
       const grups = [...new Set(master.filter((m) => m.alternatif_grup).map((m) => m.alternatif_grup as string))]
-      if (!grups.length) return bad('Paket ini tidak punya pilihan komponen')
-      const { data: members } = await admin
-        .from('komponen')
-        .select('id,nama_komponen,kategori,coa_id,alternatif_grup,is_active')
-        .in('alternatif_grup', grups)
-        .eq('is_active', true)
-      const hasil = terapkanPilihan(komposisi, members ?? [], input.pilihan_komponen)
-      if (!hasil.ok) return bad(hasil.error)
-      komposisi = hasil.komposisi
-      if (komposisi.some((k) => !master.some((m) => m.id === k.hpp_components_id))) {
-        master = [...master, ...(members ?? [])]
+      if (grups.length) {
+        const { data: members } = await admin
+          .from('komponen')
+          .select('id,nama_komponen,kategori,coa_id,alternatif_grup,is_active')
+          .in('alternatif_grup', grups)
+          .eq('is_active', true)
+        const hasil = terapkanPilihan(komposisi, members ?? [], input.pilihan_komponen)
+        if (!hasil.ok) return bad(hasil.error)
+        komposisi = hasil.komposisi
+        if (komposisi.some((k) => !master.some((m) => m.id === k.hpp_components_id))) {
+          master = [...master, ...(members ?? [])]
+        }
       }
     }
     const ids = [...new Set(komposisi.map((k) => k.hpp_components_id))]
@@ -121,14 +128,14 @@ export async function resolveRincian(
       idLokasi
         ? admin
             .from('hpp_components_price')
-            .select('hpp_components_id,hpp_satuan,harga_jual,berlaku_mulai,berlaku_sampai')
+            .select('hpp_components_id,jenis,tipe,hpp_satuan,harga_jual,berlaku_mulai,berlaku_sampai')
             .eq('id_lokasi', idLokasi)
             .in('hpp_components_id', ids)
         : Promise.resolve({ data: [] as HppPriceRow[] }),
       idLokasi
         ? admin
             .from('harga_jual_komponen')
-            .select('hpp_components_id,tipe,porsi,harga_jual,berlaku_mulai,berlaku_sampai')
+            .select('hpp_components_id,jenis,tipe,porsi,harga_jual,berlaku_mulai,berlaku_sampai')
             .eq('id_lokasi', idLokasi)
             .in('hpp_components_id', ids)
         : Promise.resolve({ data: [] as HargaJualGridRow[] }),
@@ -139,14 +146,30 @@ export async function resolveRincian(
     for (const k of komposisi) {
       const m = master.find((x) => x.id === k.hpp_components_id)
       const qtyPerPaket = override.get(k.hpp_components_id) ?? Number(k.qty)
+      const kategori = m?.kategori ?? 'LAINNYA'
+      const jenis = kategori === 'HEWAN' ? jenisHewan : ''
+      const namaTampil =
+        kategori === 'HEWAN'
+          ? `Hewan ${jenisHewan} ${tipe}`.trim()
+          : kategori === 'MASAKAN'
+            ? `Masak ${tipe}`.trim()
+            : (m?.nama_komponen ?? 'Komponen')
       paketComponents.push({
-        nama_komponen: m?.nama_komponen ?? 'Komponen',
-        kategori_komponen: m?.kategori ?? 'LAINNYA',
+        nama_komponen: namaTampil,
+        kategori_komponen: kategori,
         coa_id: (m as { coa_id?: string | null } | undefined)?.coa_id ?? null,
         qty: qtyPerPaket * input.qty,
         harga_satuan: 0,
-        hpp_satuan: pilihHargaHpp(hargaKomponen as HppPriceRow[] | null, k.hpp_components_id, tanggal),
+        hpp_satuan: pilihHargaHppKomponen(
+          hargaKomponen as HppPriceRow[] | null,
+          k.hpp_components_id,
+          tanggal,
+          kategori,
+          jenis,
+          tipe,
+        ),
         hpp_components_id: k.hpp_components_id,
+        jenis,
       })
     }
 
@@ -158,6 +181,7 @@ export async function resolveRincian(
       const hasil = hitungHargaJualKomponen({
         hpp_components_id: c.hpp_components_id ?? '',
         kategori: c.kategori_komponen,
+        jenis: c.jenis ?? '',
         tipe,
         porsi: porsiPaket,
         hargaKomponen: hargaKomponen as HppPriceRow[] | null,
@@ -168,7 +192,7 @@ export async function resolveRincian(
         c.harga_satuan = hasil.harga_satuan
         continue
       }
-      if (kategori === 'ONGKIR' || kategori === 'DEKORASI') {
+      if (kategori === 'ONGKIR' || kategori === 'DEKORASI' || kategori === 'FOTOGRAFER') {
         warnings.push(`Harga jual ${c.nama_komponen} belum diset untuk cabang ini`)
         continue
       }
@@ -235,15 +259,30 @@ export async function resolveRincian(
     }
   }
 
-  // Ongkir: hewan = satu baris flat bila > 20 km; dekorasi = qty km kelebihan bila > 10 km
-  // dan order memuat komponen DEKORASI. Custom yang sudah memilih ongkir tidak ditambah lagi.
+  for (const c of paketComponents) {
+    const kategori = normKategori(c.kategori_komponen)
+    if (['HEWAN', 'MASAKAN', 'NASIBOX'].includes(kategori) && !(c.hpp_satuan > 0)) {
+      warnings.push(`HPP ${c.nama_komponen} belum tersedia untuk cabang ini`)
+    }
+  }
+
+  // Ongkir: hewan = satu baris flat bila jarak > 15 km atau nominal manual diisi;
+  // dekorasi = qty km kelebihan bila > 10 km dan order memuat komponen DEKORASI.
+  // Custom yang sudah memilih ongkir tidak ditambah lagi.
   const ongkirLines: LineComponent[] = []
   const kelebihanDekorasi = kmKelebihanDekorasi(jarakDekorasi)
-  const butuhOngkirHewan = jarakKenaOngkir(jarakHewan)
+  const butuhOngkirHewan =
+    jarakKenaOngkir(jarakHewan) || (ongkirHewanManual != null && ongkirHewanManual > 0)
   const butuhOngkirDekorasi =
     kelebihanDekorasi != null && paketComponents.some((c) => normKategori(c.kategori_komponen) === 'DEKORASI')
   const sudahAdaOngkir = (nama: string) =>
-    paketComponents.some((c) => normKategori(c.kategori_komponen) === 'ONGKIR' && c.nama_komponen === nama)
+    paketComponents.some(
+      (c) =>
+        normKategori(c.kategori_komponen) === 'ONGKIR' &&
+        (adalahOngkirHewan(nama)
+          ? adalahOngkirHewan(c.nama_komponen)
+          : c.nama_komponen === nama),
+    )
 
   if (butuhOngkirHewan || butuhOngkirDekorasi) {
     const { data: ongkirMasters } = await admin
@@ -252,7 +291,11 @@ export async function resolveRincian(
       .eq('is_active', true)
     const tambahOngkir = async (nama: string, qty: number) => {
       const master = (ongkirMasters ?? []).find(
-        (m) => normKategori(m.kategori as string | null) === 'ONGKIR' && m.nama_komponen === nama,
+        (m) =>
+          normKategori(m.kategori as string | null) === 'ONGKIR' &&
+          (adalahOngkirHewan(nama)
+            ? adalahOngkirHewan(m.nama_komponen)
+            : m.nama_komponen === nama),
       )
       if (!master) {
         warnings.push(`Komponen ${nama} belum ada — ongkir tidak ditambahkan`)
@@ -265,7 +308,10 @@ export async function resolveRincian(
             .eq('id_lokasi', idLokasi)
             .eq('hpp_components_id', master.id)
         : { data: [] as HppPriceRow[] }
-      const harga = pilihHargaJualUnit(ongkirPrice as HppPriceRow[] | null, master.id, tanggal)
+      const hargaMaster = pilihHargaJualUnit(ongkirPrice as HppPriceRow[] | null, master.id, tanggal)
+      const harga = adalahOngkirHewan(nama)
+        ? hargaOngkirHewan(ongkirHewanManual, jarakHewan, hargaMaster)
+        : hargaMaster
       if (!harga) {
         warnings.push(`Harga jual ${master.nama_komponen} belum diset untuk cabang ini`)
         return
@@ -278,6 +324,7 @@ export async function resolveRincian(
         harga_satuan: harga,
         hpp_satuan: pilihHargaHpp(ongkirPrice as HppPriceRow[] | null, master.id, tanggal),
         hpp_components_id: master.id,
+        jenis: '',
       })
     }
     if (butuhOngkirHewan && !sudahAdaOngkir('Ongkir')) await tambahOngkir('Ongkir', 1)
@@ -286,14 +333,58 @@ export async function resolveRincian(
     }
   }
 
+  // Olahan tambahan (tumis/ayam/telur): id opsional; kelayakan per paket ditegakkan di layer pemanggil.
+  const olahanTumisId = typeof input.olahan_tumis === 'string' ? input.olahan_tumis.trim() : ''
+  const olahanAyamId = typeof input.olahan_ayam === 'string' ? input.olahan_ayam.trim() : ''
+  const olahanTelurId = typeof input.olahan_telur === 'string' ? input.olahan_telur.trim() : ''
+  const olahanIds = [input.olahan_daging, input.olahan_jeroan, olahanTumisId, olahanAyamId, olahanTelurId].filter(
+    (v): v is string => Boolean(v),
+  )
   const { data: olahan } = await admin
     .from('olahan')
     .select('id_olahan,nama_olahan,kategori')
-    .in('id_olahan', [input.olahan_daging, input.olahan_jeroan])
+    .in('id_olahan', olahanIds)
     .eq('is_active', true)
   const olahanDaging = olahan?.find((o) => o.id_olahan === input.olahan_daging && o.kategori === 'OLAHAN_DAGING')
   const olahanJeroan = olahan?.find((o) => o.id_olahan === input.olahan_jeroan && o.kategori === 'OLAHAN_TULANG_JEROAN')
   if (!olahanDaging || !olahanJeroan) return bad('Olahan tidak valid (daging + tulang/jeroan)')
+  const olahanTumis = olahanTumisId
+    ? olahan?.find((o) => o.id_olahan === olahanTumisId && o.kategori === 'OLAHAN_TUMIS')
+    : undefined
+  const olahanAyam = olahanAyamId
+    ? olahan?.find((o) => o.id_olahan === olahanAyamId && o.kategori === 'OLAHAN_AYAM')
+    : undefined
+  const olahanTelur = olahanTelurId
+    ? olahan?.find((o) => o.id_olahan === olahanTelurId && o.kategori === 'OLAHAN_TELUR')
+    : undefined
+  if (olahanTumisId && !olahanTumis) return bad('Olahan tumis tidak valid')
+  if (olahanAyamId && !olahanAyam) return bad('Olahan ayam tidak valid')
+  if (olahanTelurId && !olahanTelur) return bad('Olahan telur tidak valid')
+
+  // Kelayakan olahan berdasarkan nama paket (uppercase, trim); server recheck, jangan percaya frontend.
+  const paketNamaNorm = String((paketMaster as { nama_paket?: string }).nama_paket ?? '').trim().toUpperCase()
+  const isSultana = paketNamaNorm === 'PAKET SULTANA'
+  const isNgemix = paketNamaNorm === 'PAKET NGE-MIX'
+  const tumisEligible = !isSultana
+  // `Isi Box Nge-Mix` (grup NGEMIX) yang sudah ada menentukan OLAHAN_AYAM vs OLAHAN_TELUR.
+  const { data: ngemixMembers } = await admin
+    .from('komponen')
+    .select('id,nama_komponen')
+    .in('id', input.pilihan_komponen ?? [])
+    .eq('is_active', true)
+  const ngemixBoxNama =
+    (ngemixMembers ?? [])
+      .map((m) => String((m as { nama_komponen?: string }).nama_komponen ?? ''))
+      .find((n) => /ngemix/i.test(n)) ?? ''
+  const ngemixAyamSelected = /ngemix\s+ayam/i.test(ngemixBoxNama)
+  const ngemixTelurSelected = /ngemix\s+telur/i.test(ngemixBoxNama)
+  const ayamEligible = isSultana || (isNgemix && ngemixAyamSelected)
+  const telurEligible = isNgemix && ngemixTelurSelected
+  if (!tumisEligible && olahanTumisId) return bad('Olahan tumis tidak tersedia untuk paket ini')
+  if (!ayamEligible && olahanAyamId) return bad('Olahan ayam tidak tersedia untuk paket ini')
+  if (!telurEligible && olahanTelurId) return bad('Olahan telur tidak tersedia untuk paket ini')
+  // Ngemix ayam/telur saling eksklusif (satu `Isi Box Nge-Mix`).
+  if (olahanAyamId && olahanTelurId) return bad('Pilih salah satu: olahan ayam atau telur')
 
   const additionalUpgradeRows: RincianOk['additionalUpgradeRows'] = []
   for (const a of input.addons) {
@@ -344,7 +435,7 @@ export async function resolveRincian(
   const { data: bumbu } = await admin
     .from('olahan_item')
     .select('sku,qty_per_porsi')
-    .in('id_olahan', [input.olahan_daging, input.olahan_jeroan])
+    .in('id_olahan', olahanIds)
   for (const o of bumbu ?? []) {
     const q = Number(o.qty_per_porsi) * porsiEfektif * input.qty
     if (q) bomNeed.set(o.sku, (bomNeed.get(o.sku) ?? 0) + q)
@@ -355,14 +446,14 @@ export async function resolveRincian(
   if (bomSkus.length && idLokasi) {
     const [{ data: bomMaster }, { data: bomStock }] = await Promise.all([
       admin.from('inventory').select('sku,nama_barang').in('sku', bomSkus),
-      admin.from('stock_lokasi').select('sku,stock,hpp_average').eq('id_lokasi', idLokasi).in('sku', bomSkus),
+      admin.from('v_stok_tersedia').select('sku,stock_tersedia,hpp_average').eq('id_lokasi', idLokasi).in('sku', bomSkus),
     ])
     for (const [sku, need] of bomNeed) {
       const m = bomMaster?.find((x) => x.sku === sku)
       const st = bomStock?.find((x) => x.sku === sku)
       const kurang = need - (oldHeld?.get(sku) ?? 0)
-      if (checkStock && (!st || Number(st.stock) < kurang)) {
-        return bad(`Stok kurang: ${m?.nama_barang ?? sku} (sisa ${Number(st?.stock) || 0}, butuh ${need})`)
+      if (checkStock && (!st || Number(st.stock_tersedia) < kurang)) {
+        return bad(`Stok kurang: ${m?.nama_barang ?? sku} (sisa ${Number(st?.stock_tersedia) || 0}, butuh ${need})`)
       }
       paketBomRows.push({ sku, qty: need, hpp: Number(st?.hpp_average) || 0 })
     }
@@ -378,20 +469,20 @@ export async function resolveRincian(
     const [{ data: invMaster }, { data: invStock }] = await Promise.all([
       admin.from('inventory').select('sku,nama_barang').in('sku', skus),
       idLokasi
-        ? admin.from('stock_lokasi').select('sku,stock,hpp_average').eq('id_lokasi', idLokasi).in('sku', skus)
-        : Promise.resolve({ data: [] as { sku: string; stock: number; hpp_average: number | null }[] }),
+        ? admin.from('v_stok_tersedia').select('sku,stock_tersedia,hpp_average').eq('id_lokasi', idLokasi).in('sku', skus)
+        : Promise.resolve({ data: [] as { sku: string; stock_tersedia: number; hpp_average: number | null }[] }),
     ])
     for (const v of invIn) {
       if (!v?.sku || !Number.isInteger(v.qty) || v.qty < 1) return bad('Qty item inventory minimal 1')
       if (!(v.harga >= 0)) return bad('Harga item inventory tidak valid')
       const m = invMaster?.find((x) => x.sku === v.sku)
       if (!m) return bad(`Item tidak ditemukan: ${v.sku}`)
-      const st = (invStock as { sku: string; stock: number; hpp_average: number | null }[] | null)?.find(
+      const st = (invStock as { sku: string; stock_tersedia: number; hpp_average: number | null }[] | null)?.find(
         (x) => x.sku === v.sku,
       )
       if (idLokasi && checkStock) {
         const kurang = v.qty - (oldHeld?.get(v.sku) ?? 0)
-        if (!st || Number(st.stock) < kurang) return bad(`Stok kurang: ${m.nama_barang} (sisa ${Number(st?.stock) || 0})`)
+        if (!st || Number(st.stock_tersedia) < kurang) return bad(`Stok kurang: ${m.nama_barang} (sisa ${Number(st?.stock_tersedia) || 0})`)
       }
       // HPP dari rata-rata stok lokasi tujuan; harga jual tetap input manual.
       inventoryRows.push({
@@ -412,6 +503,20 @@ export async function resolveRincian(
 
   return {
     ok: true,
-    r: { paketMaster, olahanDaging, olahanJeroan, additionalUpgradeRows, inventoryRows, paketBomRows, paketComponents, ongkirLines, harga_final: grand - input.diskon, warnings },
+    r: {
+      paketMaster,
+      olahanDaging,
+      olahanJeroan,
+      ...(olahanTumis ? { olahanTumis } : {}),
+      ...(olahanAyam ? { olahanAyam } : {}),
+      ...(olahanTelur ? { olahanTelur } : {}),
+      additionalUpgradeRows,
+      inventoryRows,
+      paketBomRows,
+      paketComponents,
+      ongkirLines,
+      harga_final: grand - input.diskon,
+      warnings,
+    },
   }
 }

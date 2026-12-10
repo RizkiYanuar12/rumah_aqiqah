@@ -139,7 +139,7 @@ Business rules:
 - Location-based operations must use the appropriate location context.
 - Preserve existing location identifiers and naming conventions.
 - NICEPAY `billingCity` = `closing.kota` and `billingState` = `lokasi.nama` (branch name). No `lokasi.provinsi` column: redundant with `closing.kota`/`wilayah` (decision 17 Nov 2026); NICEPAY only requires `billingState` to be non-empty.
-- Order attribution = the customer's branch, not the creator's location: `POST /api/closing` sets `orders.id_lokasi` and `closing.wilayah` from the selected branch (`closing.kota` = that branch's `nama`). Stock, package/component prices, ongkir, and `/branch_operation` revenue follow that branch.
+- Order attribution = the customer's branch, not the creator's location: `POST /api/closing` sets `orders.id_lokasi` and `closing.wilayah` from the selected branch (`closing.kota` = that branch's `nama`). Stock, package/component prices, ongkir, and `/laporan-penjualan` revenue follow that branch.
 - SEO may close for any active CABANG; CSO and branch_manager are locked to their own `app_metadata.id_lokasi` (403 otherwise). Personal closer attribution stays `orders.closer_id`, so SEO revenue is independent of the branch.
 - The branch is fixed at closing creation; order edit keeps the original `orders.id_lokasi` (edit master data scopes to the order's branch).
 
@@ -160,7 +160,7 @@ Package-related data can include:
 Business rules:
 
 - A package does not necessarily include decoration.
-- Delivery charges are distance-based, not per package unit: staff enter `orders.jarak_kirim_hewan` (km); ≤ 20 km is free, > 20 km adds one `Ongkir` line per delivery priced at the branch master `hpp_components_price.harga_jual` (`jarakKenaOngkir` / `BATAS_ONGKIR_KM` in `lib/hpp-types.ts`). Decoration delivery is separate: `orders.jarak_kirim_dekorasi`, only billed when the order contains a DEKORASI component; ≤ 10 km is free, > 10 km adds an `Ongkir Dekorasi` line with qty = excess km (`kmKelebihanDekorasi` / `BATAS_ONGKIR_DEKORASI_KM`). Both components share kategori `ONGKIR`, so match by `nama_komponen`. If the master price is missing, the order proceeds with a warning and no ongkir line.
+- Delivery charges are distance-based, not per package unit: staff enter `orders.jarak_kirim_hewan` (km); ≤ 15 km is free, > 15 km adds one `Ongkir` line per delivery priced at the branch master `hpp_components_price.harga_jual` (`jarakKenaOngkir` / `BATAS_ONGKIR_HEWAN_KM` in `lib/hpp-types.ts`). Hewan ongkir can be overridden per order by a manual nominal (`ongkir_nominal_hewan` → `hargaOngkirHewan`): a value > 0 always wins as one flat line and distance becomes informational; empty/0 falls back to the master tariff. The manual value lives only as the ongkir line price in `order_line_components`/`order_lines` (no `orders` column); edit forms prefill it from that line. Decoration delivery is separate: `orders.jarak_kirim_dekorasi`, only billed when the order contains a DEKORASI component; ≤ 10 km is free, > 10 km adds an `Ongkir Dekorasi` line with qty = excess km (`kmKelebihanDekorasi` / `BATAS_ONGKIR_DEKORASI_KM`). Both components share kategori `ONGKIR`, so match by `nama_komponen`; use `adalahOngkirHewan()` for hewan because the live master is `Ongkir Hewan Aqiqah` (legacy `Ongkir` still accepted). If the master price is missing, the order proceeds with a warning and no ongkir line.
 - Package prices can differ by location.
 - Preserve the existing package and package-item relationships.
 - Do not assume every package has identical components.
@@ -179,7 +179,7 @@ Business rules:
 - `berlaku_mulai` represents the beginning of a price's validity.
 - Existing historical price records must be preserved.
 - Do not overwrite historical pricing when a new effective price is introduced.
-- Component selling prices live in `harga_jual_komponen` (grain component+tipe+porsi) and `hpp_components_price.harga_jual` (per-unit ONGKIR/DEKORASI), not in `paket`.
+- Component selling prices live in `harga_jual_komponen` (grain component+`jenis`+`tipe`+`porsi`) and `hpp_components_price.harga_jual` (per-unit ONGKIR/DEKORASI), not in `paket`.
 - Custom orders price from component selling prices (`hitungHargaJualKomponen` in `lib/hpp-types.ts`); non-custom orders force the component sum to equal `harga_paket.harga_jual` (rounding remainder goes to HEWAN).
 
 Before changing package pricing logic, inspect:
@@ -210,6 +210,10 @@ Business rules:
 - Customer identity (`nama_customer`, `no_hp`, `customer_email`, `alamat`) lives only in `closing`; `orders` references it via `closing_id`. Do not re-add these columns to `orders`.
 - Preserve historical order information.
 - Do not modify finalized order details without considering financial and operational consequences.
+- From H-1 (WIB calendar date of `waktu_kirim - 1`, inclusive) the package/composition is locked; full edits through `ubah_order_rincian` are rejected. Customer/anak stay editable via `PATCH /api/closing/[id]`; BATAL is read-only.
+- From H-1, the `Pembayaran & jadwal` section stays editable (tipe/metode/diskon, both jarak fields, and the 3 dates), while package/composition/olahan/addon/inventory remain locked. `PATCH /api/orders/[id]` routes H-1 edits through `ubah_order_bayar_h1`; before H-1 it still uses `ubah_order_rincian`. Reject when `stok_dilepas_at` is set or status is BATAL; no stock reversal is performed.
+- Bayar-H1 edits recalculate ongkir and `harga_final` from the existing `resolveRincian` formula. The new total must be `>= total_terbayar` from `v_status_pembayaran_order`; a lower total requires refund/manual adjustment. Changing metode/diskon does not rewrite an existing NICEPAY bill; the UI warns and staff recreate VA manually when needed.
+- Validation for reschedule: `waktu_kirim > now`, `waktu_tiba >= waktu_kirim`, `waktu_penyembelihan >= today WIB` (nullable). The UI uses native `min` attributes, but API + RPC remain the trust boundary.
 
 ### 4.5 Order Processing and Portions
 
@@ -238,13 +242,18 @@ Important operations include:
 - `barang_masuk`
 - `setujui_pengajuan`
 
-Stock for orders is decremented by database triggers, not by app-called RPCs:
+Stock for orders is released at payment + H-1, not when the order is created:
 
-- `trg_order_items_stok` cuts stock when `order_items` rows are written and restores them when removed.
-- `trg_orders_batal_stok` restores all stock when an order becomes `BATAL`.
-- `keluar_barang_cabang` is NONAKTIF (using it alongside the trigger would double-deduct). Do not call it from the app.
+- Writing `order_items` only creates a soft hold. Available stock is `v_stok_tersedia.stock_tersedia = stock - hold_qty`; no `mutasi_stock KELUAR` is written yet.
+- `orders.stok_dilepas_at` is the per-order idempotent release marker; `stok_rilis_error` stores the last failed release attempt.
+- `trg_order_items_stok` touches physical stock only when `stok_dilepas_at` is set (edits after release adjust the delta). Before release it only validates order status/location.
+- `trg_orders_batal_stok` restores stock only when `stok_dilepas_at` is set; cancelling before release simply drops the hold.
+- Release condition: `v_status_pembayaran_order.status_bayar = 'LUNAS'` and the WIB calendar date is >= H-1 from `orders.waktu_kirim`. Cron `GET /api/cron/lepas-stok` (00:00 WIB / 17:00 UTC, protected by `CRON_SECRET`) calls `proses_lepas_stok_h1()`.
+- If stock is insufficient at release, the order stays unreleased with `stok_rilis_error`; other orders are still processed.
+- Rescheduling updates the H-1 reference for release; it does not release or reverse stock. Once `stok_dilepas_at` is set, the `Pembayaran & jadwal` section is locked too.
+- `keluar_barang_cabang` and `pengeluaran_gudang` remain NONAKTIF. Do not call them from the app.
 
-The app only writes `order_items` and performs friendly pre-validation (`lib/orders/`).
+The app only writes `order_items` and performs friendly pre-validation against `v_stok_tersedia` (`lib/orders/`).
 
 Business rules:
 
@@ -281,7 +290,9 @@ Business rules:
 - Different components may have different HPP values.
 - Similar component descriptions do not necessarily mean identical costs.
 - Do not assume that all components belong to one generic category.
-- Preserve existing component identifiers.
+- Since 23 Nov 2026, HEWAN and MASAKAN are single master rows (`Hewan`, `Masak`); the 15 old variant rows were merged into `migrasi_komponen_jenis.sql`. Nasi Box, ONGKIR and DEKORASI remain separate rows because their `nama_komponen` is a business key in lookups.
+- Component variants are stored as `jenis` (`Betina`/`Jantan`, `''` when absent) and `tipe` (`A`–`E`, `''` when absent) on `hpp_components_price` and `harga_jual_komponen`; package composition is generic and the variant is chosen at closing from `paket.jenis` + `paket.tipe`.
+- `order_line_components.jenis` snapshots the chosen variant so order editing and labels stay exact.
 - `komponen.harga_jual` was dropped on 18 Nov 2026 (dead column); selling prices live in `harga_jual_komponen` and `hpp_components_price.harga_jual`.
 
 Do not introduce a new HPP component table without checking the current implementation.
@@ -299,9 +310,9 @@ Rules:
 - Use the correct location when retrieving component prices.
 - Do not create duplicate effective price records.
 
-`harga_jual_komponen` (selling-price grid per component+tipe+porsi) has no EXCLUDE anti-overlap constraint. It uses UNIQUE `(hpp_components_id, id_lokasi, tipe, porsi, berlaku_mulai)` plus a "latest `berlaku_mulai`" selector. Editing an existing grid row (`ubahHargaJual`) updates it in place, including tipe/porsi/`berlaku_mulai`; this is intentional — do not "fix" it into a new-row pattern without discussion.
+`hpp_components_price` uses UNIQUE `(hpp_components_id, jenis, tipe, id_lokasi, berlaku_mulai)`; `harga_jual_komponen` (selling-price grid) uses UNIQUE `(hpp_components_id, jenis, id_lokasi, tipe, porsi, berlaku_mulai)` plus a "latest `berlaku_mulai`" selector. Editing an existing grid row (`ubahHargaJual`) updates it in place, including jenis/tipe/porsi/`berlaku_mulai`; this is intentional — do not "fix" it into a new-row pattern without discussion.
 
-Do not assume `hpp_components_price` has a no-overlap constraint. Verify the live constraint before relying on one.
+Verified live on 23 Nov 2026: `hpp_components_price` **does** have an EXCLUDE anti-overlap constraint, `hpp_components_price_no_overlap`, on `(hpp_components_id, id_lokasi, daterange(berlaku_mulai, coalesce(berlaku_sampai + 1, 'infinity'::date), '[)') WITH &&)`. After the component merge it was recreated with `jenis WITH =` and `tipe WITH =` added. `harga_jual_komponen` had no EXCLUDE constraint in repo docs; the migration preserves/recreates one only if it actually existed live. Never drop this EXCLUDE as a workaround for a merge conflict — extend its key instead.
 
 When changing effective dates, evaluate the impact on existing records and historical calculations.
 
@@ -650,3 +661,13 @@ Before starting any development task, read these files in order:
 - Update PROGRESS.md after completing significant tasks.
 - Never mark a task as completed unless it has been verified.
 - Do not modify PRD.md without explicit authorization.
+
+<!-- BEGIN:nextjs-agent-rules -->
+
+# This is NOT the Next.js you know
+
+This version has breaking changes — APIs, conventions, and file structure may all differ from your training data. Read the relevant guide in `node_modules/next/dist/docs/` (resolved from this file's directory; in monorepos the `next` package may not be visible from the repo root) before writing any code. Heed deprecation notices.
+
+This block is written and re-added by `next dev` — verify at `node_modules/next/dist/server/lib/generate-agent-files.js`. Removing it from a diff only re-creates the uncommitted change; committing it with your work keeps the tree clean.
+
+<!-- END:nextjs-agent-rules -->

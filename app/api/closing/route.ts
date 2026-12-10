@@ -2,9 +2,9 @@ import { NextResponse } from 'next/server'
 import { requireApiRole } from '@/lib/auth/auth'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { createOrderFromDetail } from '@/lib/orders/create'
-import { type AddonIn, type InventoryIn, type KomponenCustomIn } from '@/lib/orders/types'
+import { parseRincianInput } from '@/lib/orders/parse'
 import { METODE_PEMBAYARAN } from '@/lib/orders/status'
-import { STATUS, CLOSING_ORDERS_SELECT, JENIS_CUSTOMER, isNoHpValid } from '@/lib/closing'
+import { STATUS, CLOSING_ORDERS_SELECT, JENIS_CUSTOMER, isEmailValid, isNoHpValid } from '@/lib/closing'
 import { validasiAnak } from '@/lib/anak'
 import { resolveSumberInformasi } from '@/lib/sumber-informasi'
 
@@ -65,6 +65,14 @@ export async function POST(req: Request) {
   if (!isNoHpValid(no_hp)) {
     return NextResponse.json({ error: 'No HP diawali 08 dan minimal 10 angka', field: 'no_hp' }, { status: 400 })
   }
+
+  if (!email) {
+    return NextResponse.json({ error: 'Email wajib diisi', field: 'email' }, { status: 400 })
+  }
+
+  if (!isEmailValid(email)) {
+    return NextResponse.json({ error: 'Format email tidak valid (maks. 40 karakter)', field: 'email' }, { status: 400 })
+  }
   
   if (!alamat) { return NextResponse.json({ error: 'Alamat wajib diisi' }, { status: 400 }) }
   
@@ -94,6 +102,12 @@ export async function POST(req: Request) {
   }
   if (!waktu_tiba || isNaN(+new Date(waktu_tiba))) {
     return NextResponse.json({ error: 'Jadwal tiba wajib diisi' }, { status: 400 })
+  }
+  if (+new Date(waktu_tiba) < +new Date(waktu_kirim)) {
+    return NextResponse.json(
+      { error: 'Jadwal tiba tidak boleh sebelum jadwal kirim', field: 'tiba' },
+      { status: 400 },
+    )
   }
 
   const anak = validasiAnak(body?.anak)
@@ -154,54 +168,31 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: eAnak.message ?? 'Gagal menyimpan data anak' }, { status: 500 })
   }
 
-  const addons: AddonIn[] = Array.isArray(order?.addons) ? order.addons : []
-  const hppOverrides = Array.isArray(order?.hpp_overrides)
-    ? order.hpp_overrides.map((v: { hpp_components_id?: string; qty?: number }) => ({
-        hpp_components_id: String(v?.hpp_components_id ?? ''),
-        qty: Number(v?.qty ?? 0),
-      }))
-    : []
-  const rawPilihan = Array.isArray(order?.pilihan_komponen) ? (order.pilihan_komponen as unknown[]) : []
-  const pilihanKomponen = [...new Set(rawPilihan.map((v) => String(v ?? '').trim()).filter(Boolean))]
-  const komponenCustom: KomponenCustomIn[] = Array.isArray(order?.komponen_custom)
-    ? order.komponen_custom.map((v: { hpp_components_id?: string; qty?: number }) => ({
-        hpp_components_id: String(v?.hpp_components_id ?? '').trim(),
-        qty: Number(v?.qty ?? 0),
-      }))
-    : []
-  const inventory: InventoryIn[] = Array.isArray(order?.inventory)
-    ? order.inventory.map((v: { sku?: string; qty?: number; harga?: number }) => ({
-        sku: String(v?.sku ?? ''),
-        qty: Number(v?.qty ?? 0),
-        harga: Number(v?.harga ?? 0),
-      }))
-    : []
+  const rincian = parseRincianInput(order)
   const result = await createOrderFromDetail(admin, {
     closing_id: created.id,
     paket_id: order?.paket_id,
     qty: Number(order?.qty ?? 1),
     olahan_daging: order?.olahan_daging,
     olahan_jeroan: order?.olahan_jeroan,
-    addons,
-    inventory,
-    hpp_overrides: hppOverrides,
-    pilihan_komponen: pilihanKomponen,
-    komponen_custom: komponenCustom,
-    porsi_custom: order?.porsi_custom != null ? Number(order.porsi_custom) : undefined,
+    olahan_tumis: typeof order?.olahan_tumis === 'string' ? order.olahan_tumis : undefined,
+    olahan_ayam: typeof order?.olahan_ayam === 'string' ? order.olahan_ayam : undefined,
+    olahan_telur: typeof order?.olahan_telur === 'string' ? order.olahan_telur : undefined,
+    addons: rincian.addons,
+    inventory: rincian.inventory,
+    hpp_overrides: rincian.hpp_overrides,
+    pilihan_komponen: rincian.pilihan_komponen,
+    komponen_custom: rincian.komponen_custom,
+    porsi_custom: rincian.porsi_custom,
+    jenis_hewan: rincian.jenis_hewan,
     tipe_pembayaran: order?.tipe_pembayaran,
     metode_pembayaran: order?.metode_pembayaran,
     diskon: Number(order?.diskon ?? 0),
-    jarak_kirim_hewan:
-      order?.jarak_kirim_hewan == null || order.jarak_kirim_hewan === '' ? null : Number(order.jarak_kirim_hewan),
-    jarak_kirim_dekorasi:
-      order?.jarak_kirim_dekorasi == null || order.jarak_kirim_dekorasi === ''
-        ? null
-        : Number(order.jarak_kirim_dekorasi),
+    jarak_kirim_hewan: rincian.jarak_kirim_hewan,
+    ongkir_nominal_hewan: rincian.ongkir_nominal_hewan,
+    jarak_kirim_dekorasi: rincian.jarak_kirim_dekorasi,
     tanggal_transaksi,
-    waktu_penyembelihan:
-      order?.waktu_penyembelihan == null || order.waktu_penyembelihan === ''
-        ? null
-        : new Date(`${String(order.waktu_penyembelihan).slice(0, 10)}T12:00:00+07:00`).toISOString(),
+    waktu_penyembelihan: rincian.waktu_penyembelihan,
     waktu_kirim,
     waktu_tiba,
     userId: auth.userId,

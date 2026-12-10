@@ -39,15 +39,20 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   if ('error' in scope) return NextResponse.json({ error: scope.error }, { status: scope.status })
 
   const body = await req.json().catch(() => null)
-  if (typeof body?.nama_vendor !== 'string') {
-    return NextResponse.json({ error: 'Nama vendor wajib diisi' }, { status: 400 })
+  const idVendor = Number(body?.nama_vendor)
+  if (!Number.isInteger(idVendor) || idVendor <= 0) {
+    return NextResponse.json({ error: 'Vendor wajib dipilih' }, { status: 400 })
   }
 
   const hasil = await simpanPo(
     'masak',
     scope.admin,
     scope.orderId,
-    { nama_vendor: body.nama_vendor, rekening: typeof body.rekening === 'string' ? body.rekening : null },
+    {
+      nama_vendor: idVendor,
+      rekening: typeof body.rekening === 'string' ? body.rekening : null,
+      keterangan: body?.keterangan,
+    },
     auth.userId,
   )
   if (hasil.error) return NextResponse.json({ error: hasil.error }, { status: 400 })

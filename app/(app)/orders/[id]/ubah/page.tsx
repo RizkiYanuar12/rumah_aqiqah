@@ -1,11 +1,17 @@
-import { notFound } from 'next/navigation'
+import Link from 'next/link'
 import { requireRole } from '@/lib/auth/auth'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { listResep } from '@/lib/resep'
 import { listAlternatif, listHargaJualGrid, listHppKomponen, listHppPaket, listHppPrice, tanggalAcuan } from '@/lib/hpp'
+import { adalahOngkirHewan } from '@/lib/hpp-types'
 import { mapHargaPaket } from '@/lib/harga-paket'
 import { ADDON_KATEGORI, listAdditionalUpgrade } from '@/lib/orders/addons'
+import { listKemitraan, listSumberInformasi } from '@/lib/sumber-informasi'
+import { vaAktif } from '@/lib/payments/pembayaran'
+import { anakKosong } from '@/lib/anak'
+import { hariWIB, sudahH1 } from '@/lib/closing'
 import FormUbahOrder, { type UbahInitial } from './form-ubah-order'
+import type { CustomerValue } from './customer-card'
 
 const TERMINAL = ['BATAL']
 
@@ -20,16 +26,19 @@ const toLocalInput = (iso: string | null) => {
   return `${wib.getUTCFullYear()}-${p(wib.getUTCMonth() + 1)}-${p(wib.getUTCDate())}T${p(wib.getUTCHours())}:${p(wib.getUTCMinutes())}`
 }
 
+const minKirim = () => toLocalInput(new Date(Date.now() + 60_000).toISOString())
+const minPenyembelihan = () => hariWIB(new Date())
+
 export default async function UbahOrderPage({ params }: { params: Promise<{ id: string }> }) {
   const { idLokasi } = await requireRole(['seo', 'cso', 'branch_manager'])
   const { id } = await params
 
   const admin = createAdminClient()
-  const [{ data: order }, { data: lines }, { data: items }, { data: paket }, { data: olahan }, addonsMaster, alternatif, komponenMaster] = await Promise.all([
+  const [{ data: order, error: eOrder }, { data: lines }, { data: items }, { data: paket }, { data: olahan }, addonsMaster, alternatif, komponenMaster, sumberInformasi, kemitraan, va] = await Promise.all([
     admin
       .from('orders')
       .select(
-        'id_pesanan,status,tipe_pembayaran,metode_pembayaran,qty,diskon,harga_final,jarak_kirim_hewan,jarak_kirim_dekorasi,waktu_kirim,waktu_tiba,waktu_penyembelihan,id_lokasi,tanggal_transaksi,closing(id,nama_customer,no_hp,alamat)',
+        'id_pesanan,status,tipe_pembayaran,metode_pembayaran,qty,diskon,harga_final,jarak_kirim_hewan,jarak_kirim_dekorasi,waktu_kirim,waktu_tiba,waktu_penyembelihan,stok_dilepas_at,id_lokasi,tanggal_transaksi,closing(id,nama_customer,no_hp,email_customer,alamat,jenis_customer,id_sumber_informasi,sumber_kemitraan,kota,wilayah,anak(nama_anak,tanggal_lahir,tempat_lahir,jenis_kelamin,nama_ayah,nama_ibu,keterangan))',
       )
       .eq('id_pesanan', id)
       .single(),
@@ -52,8 +61,27 @@ export default async function UbahOrderPage({ params }: { params: Promise<{ id: 
     listAdditionalUpgrade(admin, false),
     listAlternatif(admin),
     listHppKomponen(admin),
+    listSumberInformasi(admin),
+    listKemitraan(admin),
+    vaAktif(admin, id),
   ])
-  if (!order) notFound()
+  if (eOrder) throw new Error(`Gagal memuat order ${id}: ${eOrder.message}`)
+  if (!order) {
+    return (
+      <div className="mx-auto max-w-lg rounded-xl border bg-white p-6">
+        <h1 className="text-lg font-semibold text-maroon">Order tidak ditemukan</h1>
+        <p className="mt-2 text-[15px] text-neutral-600">
+          Order #{id} tidak tersedia untuk akun ini. Periksa kembali nomor order atau daftar Pesanan.
+        </p>
+        <Link
+          href="/orders"
+          className="mt-4 inline-flex h-9 items-center rounded-lg bg-brand px-4 text-sm font-semibold text-white hover:bg-brand-hover"
+        >
+          Kembali ke Pesanan
+        </Link>
+      </div>
+    )
+  }
 
   const rows = lines ?? []
   const utama = rows.find((li) => li.kategori === 'PAKET')
@@ -86,33 +114,49 @@ export default async function UbahOrderPage({ params }: { params: Promise<{ id: 
 
   const qtyPaket = Number(order.qty) || 1
 
+  // Nominal ongkir manual tersimpan sebagai baris order_lines kategori 'Ongkos Kirim'.
+  const ongkirHewanRow = rows.find(
+    (li) => li.kategori === 'Ongkos Kirim' && adalahOngkirHewan(li.nama_item as string),
+  )
+  const hargaKirimHewan = ongkirHewanRow
+    ? Number(ongkirHewanRow.harga_satuan) * Number(ongkirHewanRow.qty || 1)
+    : 0
+
   const initial: UbahInitial = {
     paketId: utama?.id_paket ?? '',
     qty: qtyPaket,
     dagingId: olahanTerpilih.find((o) => o.kategori === 'OLAHAN_DAGING')?.id_olahan ?? '',
-    jeroanId: olahanTerpilih.find((o) => o.kategori !== 'OLAHAN_DAGING')?.id_olahan ?? '',
+    jeroanId: olahanTerpilih.find((o) => o.kategori === 'OLAHAN_TULANG_JEROAN')?.id_olahan ?? '',
+    tumisId: olahanTerpilih.find((o) => o.kategori === 'OLAHAN_TUMIS')?.id_olahan ?? '',
+    ayamId: olahanTerpilih.find((o) => o.kategori === 'OLAHAN_AYAM')?.id_olahan ?? '',
+    telurId: olahanTerpilih.find((o) => o.kategori === 'OLAHAN_TELUR')?.id_olahan ?? '',
+    addonQty:
     addonQty,
     invRows: inventory,
     pilihan: {},
+    jenisHewan: '',
     komponenCustom: [],
     porsiCustom: Number((paket ?? []).find((p) => p.id === utama?.id_paket)?.porsi) || 1,
     tipe: order.tipe_pembayaran === 'CICILAN' ? 'CICILAN' : 'TUNAI',
     metode: (order as { metode_pembayaran?: string }).metode_pembayaran ?? '',
     diskon: Number(order.diskon) || 0,
     waktuKirim: toLocalInput(order.waktu_kirim),
-    waktuTiba: toLocalInput(order.waktu_tiba),
+    waktuTiba: toLocalInput(order.waktu_tiba).slice(11, 16),
     jarakKirimHewan: order.jarak_kirim_hewan == null ? '' : String(order.jarak_kirim_hewan),
+    hargaKirimHewan,
     jarakKirimDekorasi: order.jarak_kirim_dekorasi == null ? '' : String(order.jarak_kirim_dekorasi),
     tanggalTransaksi: '',
     tanggalPenyembelihan: '',
   }
 
-  // Stok sesuai lokasi order (bukan lokasi user) — breakdown = angka yang dipakai validasi server.
+  // Stok sesuai lokasi order (bukan lokasi user) - breakdown = angka yang dipakai validasi server.
   const scopeLokasi =
     (order as { id_lokasi?: string | null } | null)?.id_lokasi ?? idLokasi ?? undefined
   const tanggalOrder = (order as { tanggal_transaksi?: string }).tanggal_transaksi ?? undefined
   initial.tanggalTransaksi = tanggalOrder ?? ''
   initial.tanggalPenyembelihan = (order as { waktu_penyembelihan?: string | null }).waktu_penyembelihan?.slice(0, 10) ?? ''
+  const stokDilepas = Boolean((order as { stok_dilepas_at?: string | null }).stok_dilepas_at)
+  const bayarEditable = sudahH1(order.waktu_kirim) && !stokDilepas && !TERMINAL.includes(order.status ?? '')
   const hargaMap = scopeLokasi
     ? await mapHargaPaket(admin, scopeLokasi, (paket ?? []).map((p) => p.id), tanggalAcuan(tanggalOrder))
     : new Map<string, number>()
@@ -131,16 +175,22 @@ export default async function UbahOrderPage({ params }: { params: Promise<{ id: 
   const { data: komponenOrder } = utama
     ? await admin
         .from('order_line_components')
-        .select('hpp_components_id,qty,harga_satuan')
+        .select('hpp_components_id,qty,harga_satuan,jenis')
         .eq('id_baris', utama.id_baris)
         .not('hpp_components_id', 'is', null)
-    : { data: [] as { hpp_components_id: string | null; qty: number; harga_satuan: number }[] }
+    : { data: [] as { hpp_components_id: string | null; qty: number; harga_satuan: number; jenis: string | null }[] }
   const grupById = new Map((alternatif ?? []).map((a) => [a.id, a.alternatif_grup]))
+  initial.jenisHewan = String(
+    (komponenOrder ?? []).find((k) => String(k.jenis ?? '').trim())?.jenis ?? '',
+  )
   const defaultQty = new Map(
     (hpp.find((h) => h.id_paket === utama?.id_paket)?.rows ?? []).map((r) => [r.hpp_components_id, Number(r.qty)]),
   )
   const snapshot = (komponenOrder ?? [])
-    .filter((k): k is { hpp_components_id: string; qty: number; harga_satuan: number } => Boolean(k.hpp_components_id))
+    .filter(
+      (k): k is { hpp_components_id: string; qty: number; harga_satuan: number; jenis: string | null } =>
+        Boolean(k.hpp_components_id),
+    )
     .map((k) => ({ id: k.hpp_components_id, qty: Number(k.qty) / qtyPaket, harga: Number(k.harga_satuan) }))
   const sumHarga = snapshot.reduce((s, k) => s + k.harga * k.qty * qtyPaket, 0)
   let customOrder = snapshot.length > 0 && Math.abs(sumHarga - (Number(utama?.harga_satuan) || 0) * qtyPaket) > 0.01
@@ -180,19 +230,64 @@ export default async function UbahOrderPage({ params }: { params: Promise<{ id: 
   }))
 
   const closingRel = (Array.isArray(order.closing) ? order.closing[0] : order.closing) as
-    | { nama_customer?: string | null; no_hp?: string | null; alamat?: string | null }
+    | {
+        id?: number
+        nama_customer?: string | null
+        no_hp?: string | null
+        email_customer?: string | null
+        alamat?: string | null
+        jenis_customer?: string | null
+        id_sumber_informasi?: string | null
+        sumber_kemitraan?: string | null
+        kota?: string | null
+        wilayah?: string | null
+        anak?: {
+          nama_anak?: string | null
+          tanggal_lahir?: string | null
+          tempat_lahir?: string | null
+          jenis_kelamin?: string | null
+          nama_ayah?: string | null
+          nama_ibu?: string | null
+          keterangan?: string | null
+        }[]
+      }
     | null
+
+  const customer: CustomerValue = {
+    nama: closingRel?.nama_customer ?? '',
+    noHp: closingRel?.no_hp ?? '',
+    email: closingRel?.email_customer ?? '',
+    alamat: closingRel?.alamat ?? '',
+    jenisCustomer: closingRel?.jenis_customer ?? '',
+    sumberInformasiId: closingRel?.id_sumber_informasi ?? '',
+    kemitraanId: closingRel?.sumber_kemitraan ?? '',
+    anak: (closingRel?.anak ?? []).map((a) => ({
+      nama_anak: a.nama_anak ?? '',
+      tanggal_lahir: a.tanggal_lahir ?? '',
+      tempat_lahir: a.tempat_lahir ?? '',
+      jenis_kelamin: a.jenis_kelamin ?? '',
+      nama_ayah: a.nama_ayah ?? '',
+      nama_ibu: a.nama_ibu ?? '',
+      keterangan: a.keterangan ?? '',
+    })),
+  }
+  if (!customer.anak.length) customer.anak = [anakKosong()]
 
   return (
     <FormUbahOrder
       orderId={order.id_pesanan}
       status={order.status}
       terminal={TERMINAL.includes(order.status ?? '')}
-      customer={{
-      nama: closingRel?.nama_customer ?? '—',
-      no_hp: closingRel?.no_hp ?? '—',
-      alamat: closingRel?.alamat ?? '—',
-      }}
+      kunciOrder={sudahH1(order.waktu_kirim)}
+      bayarEditable={bayarEditable}
+      minKirim={minKirim()}
+      minPenyembelihan={minPenyembelihan()}
+      customer={customer}
+      closingId={closingRel?.id ?? null}
+      sumberInformasi={sumberInformasi}
+      kemitraan={kemitraan}
+      namaCabang={closingRel?.kota ?? closingRel?.wilayah ?? ''}
+      punyaVaAktif={Boolean(va)}
       paket={[...paketDenganHarga, ...addons]}
       olahan={olahan ?? []}
       resep={resep}

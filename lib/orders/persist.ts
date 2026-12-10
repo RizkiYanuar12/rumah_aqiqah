@@ -1,27 +1,17 @@
 import 'server-only'
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { normKategori } from '../hpp'
+import { COA_PENDAPATAN_BY_KATEGORI, normKategori } from '../hpp-types'
 import type { LineComponent, RincianOk } from './types'
 
 type LineComponentInsert = LineComponent & { id: string; id_baris: string }
 
-// COA pendapatan per kategori komponen (selaras migrasi_coa_reset.sql §34).
-const COA_PENDAPATAN: Record<string, string> = {
-  HEWAN: 'Penjualan Aqiqah',
-  MASAKAN: 'Pendapatan Masak',
-  NASIBOX: 'Pendapatan Nasi Box',
-  ONGKIR: 'Pendapatan Ongkos Kirim Reguler',
-  DEKORASI: 'Pendapatan Lain-lain',
-  LAINNYA: 'Pendapatan Lain-lain',
-}
-
 async function coaRevenue(
   admin: SupabaseClient,
 ): Promise<{ byKategori: Map<string, string | null>; addon: string | null }> {
-  const names = [...new Set(Object.values(COA_PENDAPATAN))]
+  const names = [...new Set(Object.values(COA_PENDAPATAN_BY_KATEGORI))]
   const { data } = await admin.from('coa').select('id,nama_coa').in('nama_coa', names)
   const byName = new Map((data ?? []).map((c) => [c.nama_coa as string, c.id as string]))
-  const byKategori = new Map(Object.entries(COA_PENDAPATAN).map(([k, nama]) => [k, byName.get(nama) ?? null]))
+  const byKategori = new Map(Object.entries(COA_PENDAPATAN_BY_KATEGORI).map(([k, nama]) => [k, byName.get(nama) ?? null]))
   return { byKategori, addon: byName.get('Pendapatan Lain-lain') ?? null }
 }
 
@@ -32,6 +22,7 @@ function komponenPendapatan(
   coa_id: string | null,
   qty: number,
   harga_satuan: number,
+  hpp_satuan = 0,
 ): LineComponentInsert {
   return {
     id: crypto.randomUUID(),
@@ -41,24 +32,33 @@ function komponenPendapatan(
     coa_id,
     qty,
     harga_satuan,
-    hpp_satuan: 0,
+    hpp_satuan,
     hpp_components_id: null,
+    jenis: '',
   }
 }
 
-// Tulis rincian order (order_lines, order_line_components, order_items, order_olahan).
-// Mengembalikan pesan error, atau null kalau berhasil.
-export async function insertRincian(
+// Susun baris rincian (order_lines, order_line_components, order_items, order_olahan).
+// Dipakai bersama oleh create (insert langsung) dan edit (dikirim ke RPC transaksi).
+export type RincianRows = {
+  lines: Record<string, unknown>[]
+  components: Record<string, unknown>[]
+  items: Record<string, unknown>[]
+  olahan: Record<string, unknown>[]
+}
+
+export async function buildRincianRows(
   admin: SupabaseClient,
   order_id: number,
   qty: number,
   r: RincianOk,
-): Promise<string | null> {
+): Promise<RincianRows> {
   const id_baris = crypto.randomUUID()
   const addonLines = r.additionalUpgradeRows.map((a) => ({ ...a, id_baris: crypto.randomUUID() }))
   const invLines = r.inventoryRows.map((v) => ({ ...v, id_baris: crypto.randomUUID() }))
   const ongkirRows = r.ongkirLines.map((l) => ({ ...l, id_baris: crypto.randomUUID() }))
-  const { error: eLines } = await admin.from('order_lines').insert([
+
+  const lines: RincianRows['lines'] = [
     {
       id_baris,
       order_id,
@@ -109,8 +109,7 @@ export async function insertRincian(
       harga_satuan: o.harga_satuan,
       hpp_satuan: o.hpp_satuan,
     })),
-  ])
-  if (eLines) return eLines.message
+  ]
 
   const coa = await coaRevenue(admin)
   // Pendapatan paket dipecah per komponen (satu baris per komponen, COA per kategori).
@@ -132,22 +131,11 @@ export async function insertRincian(
           r.paketMaster.harga,
         ),
       ]
-  const lineComponents: LineComponentInsert[] = [
+  const components: RincianRows['components'] = [
     ...paketJual,
-    ...addonLines.flatMap((a) => [
-      komponenPendapatan(a.id_baris, a.nama_produk, 'ADDON', coa.addon, a.qty, a.harga_jual),
-      {
-        id: crypto.randomUUID(),
-        id_baris: a.id_baris,
-        nama_komponen: a.nama_produk,
-        kategori_komponen: 'ADDON',
-        coa_id: null,
-        qty: a.qty,
-        harga_satuan: 0,
-        hpp_satuan: a.hpp,
-        hpp_components_id: null,
-      },
-    ]),
+    ...addonLines.map((a) =>
+      komponenPendapatan(a.id_baris, a.nama_produk, 'ADDON', coa.addon, a.qty, a.harga_jual, a.hpp),
+    ),
     ...invLines.map((v) => komponenPendapatan(v.id_baris, v.nama_barang, 'ADDON_INVENTORY', coa.addon, v.qty, v.harga)),
     ...ongkirRows.map((o) => ({
       ...o,
@@ -155,68 +143,64 @@ export async function insertRincian(
       coa_id: coa.byKategori.get('ONGKIR') ?? coa.addon,
     })),
   ]
-  if (lineComponents.length) {
-    const { error: eComponents } = await admin.from('order_line_components').insert(lineComponents)
+
+  const items: RincianRows['items'] = [
+    ...invLines.map((v) => ({
+      order_id,
+      id_baris: v.id_baris,
+      sku: v.sku,
+      qty: v.qty,
+      hpp_snapshot: v.hpp,
+    })),
+    ...r.paketBomRows.map((v) => ({
+      order_id,
+      id_baris,
+      sku: v.sku,
+      qty: v.qty,
+      hpp_snapshot: v.hpp,
+    })),
+  ]
+
+  const olahan: RincianRows['olahan'] = [
+    { id_baris, id_olahan: r.olahanDaging.id_olahan, nama_olahan: r.olahanDaging.nama_olahan, kategori: r.olahanDaging.kategori },
+    { id_baris, id_olahan: r.olahanJeroan.id_olahan, nama_olahan: r.olahanJeroan.nama_olahan, kategori: r.olahanJeroan.kategori },
+  ]
+  if (r.olahanTumis) olahan.push({ id_baris, id_olahan: r.olahanTumis.id_olahan, nama_olahan: r.olahanTumis.nama_olahan, kategori: r.olahanTumis.kategori })
+  if (r.olahanAyam) olahan.push({ id_baris, id_olahan: r.olahanAyam.id_olahan, nama_olahan: r.olahanAyam.nama_olahan, kategori: r.olahanAyam.kategori })
+  if (r.olahanTelur) olahan.push({ id_baris, id_olahan: r.olahanTelur.id_olahan, nama_olahan: r.olahanTelur.nama_olahan, kategori: r.olahanTelur.kategori })
+
+  return { lines, components, items, olahan }
+}
+
+// Tulis rincian order (order_lines, order_line_components, order_items, order_olahan).
+// Mengembalikan pesan error, atau null kalau berhasil.
+export async function insertRincian(
+  admin: SupabaseClient,
+  order_id: number,
+  qty: number,
+  r: RincianOk,
+): Promise<string | null> {
+  const rows = await buildRincianRows(admin, order_id, qty, r)
+
+  const { error: eLines } = await admin.from('order_lines').insert(rows.lines)
+  if (eLines) return eLines.message
+
+  if (rows.components.length) {
+    const { error: eComponents } = await admin.from('order_line_components').insert(rows.components)
     if (eComponents) return eComponents.message
   }
 
-  if (invLines.length || r.paketBomRows.length) {
-    const { error: eItems } = await admin.from('order_items').insert([
-      ...invLines.map((v) => ({
-        order_id,
-        id_baris: v.id_baris,
-        sku: v.sku,
-        qty: v.qty,
-        hpp_snapshot: v.hpp,
-      })),
-      ...r.paketBomRows.map((v) => ({
-        order_id,
-        id_baris,
-        sku: v.sku,
-        qty: v.qty,
-        hpp_snapshot: v.hpp,
-      })),
-    ])
+  if (rows.items.length) {
+    const { error: eItems } = await admin.from('order_items').insert(rows.items)
     if (eItems) return eItems.message
   }
 
-  const { error: eOlahan } = await admin.from('order_olahan').insert([
-    { id_baris, id_olahan: r.olahanDaging.id_olahan, nama_olahan: r.olahanDaging.nama_olahan, kategori: r.olahanDaging.kategori },
-    { id_baris, id_olahan: r.olahanJeroan.id_olahan, nama_olahan: r.olahanJeroan.nama_olahan, kategori: r.olahanJeroan.kategori },
-  ])
+  const { error: eOlahan } = await admin.from('order_olahan').insert(rows.olahan)
   if (eOlahan) return eOlahan.message
   return null
 }
 
-// Hapus order + seluruh rinciannya (tanpa andalkan FK cascade DB).
+// Hapus order + seluruh rinciannya lewat satu RPC (bypass kunci H-1 untuk create gagal).
 export async function cleanupOrder(admin: SupabaseClient, order_id: number) {
-  const { data: baris } = await admin
-    .from('order_lines')
-    .select('id_baris')
-    .eq('order_id', order_id)
-  const ids = (baris ?? []).map((b) => b.id_baris)
-  await admin
-    .from('order_items')
-    .delete()
-    .eq('order_id', order_id)
-
-  if (ids.length) await admin
-    .from('order_olahan')
-    .delete()
-    .in('id_baris', ids)
-
-  if (ids.length) await admin
-    .from('order_line_components')
-    .delete()
-    .in('id_baris', ids)
-
-  await admin
-    .from('order_lines')
-    .delete()
-    .eq('order_id', order_id)
-  
-    await admin
-    .from('orders')
-    .delete()
-    .eq('id_pesanan', order_id)
+  await admin.rpc('hapus_order_gagal', { p_order_id: order_id })
 }

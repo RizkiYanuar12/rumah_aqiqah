@@ -7,6 +7,7 @@ import { ShoppingCart, Trash, X } from 'lucide-react'
 import { Card, CardContent } from '@/components/ui/card'
 import { fmtNum, fmtRp } from '@/lib/utils/format'
 import FormEditStok from '../_components/form-edit-stok'
+import { KonfirmasiHapusStok } from '../_components/konfirmasi-hapus-stok'
 import { emptyMsg, KIND_LABEL, PILL_STOCK, statusStock, type StockKind } from '../_components/status-stock'
 
 export type StockRow = {
@@ -311,7 +312,7 @@ export default function DaftarInventory({
                               type="button"
                               onClick={() => hapusKeranjang(it.sku)}
                               aria-label={`Batalkan pilihan ${it.nama_barang ?? it.sku}`}
-                              className="inline-flex h-9 items-center gap-1 rounded-lg border border-input px-3 text-[15px] whitespace-nowrap text-muted-foreground hover:bg-muted focus-visible:ring-2 focus-visible:ring-emas focus-visible:outline-none"
+                              className="inline-flex h-10 items-center gap-1 rounded-lg border border-input px-3 text-sm hover:border-red-600 hover:bg-red-600 hover:text-white focus-visible:ring-2 focus-visible:ring-red-500 focus-visible:outline-none"
                             >
                               <X className="h-4 w-4" />
                               Batal pilih
@@ -410,7 +411,7 @@ export default function DaftarInventory({
                                 setKonfirmasi(it)
                               }}
                               aria-label={`Hapus stok ${it.nama_barang ?? it.sku}`}
-                              className="inline-flex min-h-9 items-center gap-1 rounded-lg border border-red-300 px-3 text-[15px] text-red-700 hover:bg-red-50 focus-visible:ring-2 focus-visible:ring-red-500 focus-visible:outline-none disabled:opacity-50"
+                              className="inline-flex min-h-9 items-center gap-1 rounded-lg border text-red-600 border-red-500 px-3 text-[15px] hover:text-red-700 hover:bg-red-100 focus-visible:ring-2 focus-visible:ring-red-500 focus-visible:outline-none disabled:opacity-50"
                             >
                               <Trash className="h-4 w-4" />
                               {busy === `hapus-${it.nama_barang ?? it.sku}` ? '…' : 'Hapus'}
@@ -445,7 +446,7 @@ export default function DaftarInventory({
                               <button
                                 type="button"
                                 onClick={() => hapusKeranjang(it.sku)}
-                                className="inline-flex h-10 items-center gap-1 rounded-lg border border-input px-3 text-sm text-muted-foreground hover:bg-muted focus-visible:ring-2 focus-visible:ring-emas focus-visible:outline-none"
+                                className="inline-flex h-10 items-center gap-1 rounded-lg border border-input px-3 text-sm hover:border-red-600 hover:bg-red-600 hover:text-white focus-visible:ring-2 focus-visible:ring-red-500 focus-visible:outline-none"
                               >
                                 <X className="h-4 w-4" />
                                 Batal pilih
@@ -596,46 +597,7 @@ export default function DaftarInventory({
         onSaved={() => router.refresh()}
       />
 
-      <Dialog.Root open={konfirmasi !== null} onOpenChange={(v) => !v && setKonfirmasi(null)}>
-        <Dialog.Portal>
-          <Dialog.Backdrop className="fixed inset-0 z-40 bg-black/50" />
-          <Dialog.Popup className="fixed top-1/2 left-1/2 z-50 w-[calc(100vw-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 rounded-xl bg-background p-4 shadow-lg sm:p-5">
-            <Dialog.Title className="text-lg font-semibold text-red-700">Hapus barang ini?</Dialog.Title>
-            {konfirmasi && (
-              <>
-                <p className="mt-2 text-[15px]">
-                  <span className="font-medium">{konfirmasi.nama_barang ?? konfirmasi.sku}</span> · stok{' '}
-                  {fmtNum(konfirmasi.stock)} {konfirmasi.satuan ?? ''}
-                </p>
-                {Number(konfirmasi.stock) > 0 ? (
-                  <p className="mt-3 rounded-lg border border-emas/70 bg-emas/15 px-3 py-2 text-sm text-maroon">
-                    Stok masih {fmtNum(konfirmasi.stock)} — barang tidak bisa dihapus. Habiskan dulu
-                    stoknya.
-                  </p>
-                ) : (
-                  <p className="mt-3 rounded-lg border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-700">
-                    HPP rata-rata ({fmtRp(konfirmasi.hpp_average)}) dan Min. stok ikut terhapus, tidak bisa
-                    dipulihkan.
-                  </p>
-                )}
-                <div className="mt-4 flex justify-end gap-2">
-                  <Dialog.Close className="inline-flex h-9 items-center rounded-lg border border-input px-3 text-[15px] hover:bg-muted">
-                    Batal
-                  </Dialog.Close>
-                  <button
-                    type="button"
-                    disabled={busy === `hapus-${konfirmasi.nama_barang ?? konfirmasi.sku}`}
-                    onClick={() => hapus(konfirmasi.nama_barang ?? konfirmasi.sku)}
-                    className="inline-flex h-9 items-center rounded-full bg-red-500 px-4 text-[15px] font-bold text-white hover:bg-red-600 focus-visible:ring-2 focus-visible:ring-red-500 focus-visible:outline-none disabled:opacity-50"
-                  >
-                    {busy === `hapus-${konfirmasi.nama_barang ?? konfirmasi.sku}` ? '…' : 'Hapus'}
-                  </button>
-                </div>
-              </>
-            )}
-          </Dialog.Popup>
-        </Dialog.Portal>
-      </Dialog.Root>
+      <KonfirmasiHapusStok item={konfirmasi} busy={busy} onClose={() => setKonfirmasi(null)} onHapus={hapus} />
     </div>
   )
 }

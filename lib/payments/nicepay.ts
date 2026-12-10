@@ -1,13 +1,14 @@
 import 'server-only'
 process.env.TZ = 'Asia/Jakarta'
 import { type NicepayResult, type VaInput, type VaResponse, type InquiryInput, type InquiryResponse, type NotifikasiVa } from '@/lib/payments/types'
+import { tokenSamaAman } from '@/lib/payments/notifikasi'
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const nicepayClient = require('nodejs-nicepay')
 
 const secondVersion = new nicepayClient.SecondApiVersion({
-    isProduction: false,
-    isCloudServer: false,
+    isProduction: true,
+    isCloudServer: true,
     clientId: process.env.NICEPAY_MERCHANT_ID,
     merchantKey: process.env.NICEPAY_MERCHANT_KEY
 });
@@ -21,7 +22,7 @@ export function tokenNotifikasi(tXid: string, amtText: string): string {
 // verifikasi notifikasi bukti transfer
 export function verifikasiTokenNotifikasi(n: NotifikasiVa): boolean{
     if(!n.merchantToken || !n.tXid || !n.amtText) return false
-    return n.merchantToken === tokenNotifikasi(n.tXid, n.amtText)
+    return tokenSamaAman(n.merchantToken, tokenNotifikasi(n.tXid, n.amtText))
 }
 
 export function parseNotifikasi(body: Record<string, unknown>): NotifikasiVa {
@@ -83,11 +84,21 @@ export async function buatVa(input: VaInput): Promise<NicepayResult<VaResponse>>
     }
 
     // Normal VA dipakai sekali. VA baru dibuat tiap kali customer mau bayar,
-    // jadi berlaku 1x24 jam (bukan 10 tahun seperti VA statis).
-    const wib = new Date(Date.now() + 7 * 3600_000 + 86400_000)
+    // jadi berlaku 1x24 jam.
+    const VA_DAYS = 3
+    const wib = new Date(Date.now() + 7 * 3600_000 + VA_DAYS * 86400_000)
     const padZero = (n: number) => String(n).padStart(2, '0')
     const vacctValidDt = `${wib.getUTCFullYear()}${padZero(wib.getUTCMonth() + 1)}${padZero(wib.getUTCDate())}`
     const c = input.customer
+    const cartData = JSON.stringify({
+        count: '1',
+        item: [{
+            goods_name: 'Akikah',
+            goods_detail: 'Pembayaran Akikah',
+            goods_amt: String(amount),
+            goods_quantity: '1',
+        }],
+    })
 
     const hasil = await callApi({
         payMethod: '02',
@@ -95,6 +106,7 @@ export async function buatVa(input: VaInput): Promise<NicepayResult<VaResponse>>
         amt: String(amount),
         referenceNo: input.referenceNo,
         goodsNm: input.goodsName.slice(0,100),
+        description: 'Pembayaran Akikah',
         billingNm: c.name.slice(0, 100),
         billingPhone: c.phone.slice(0, 15),
         billingEmail: c.email.slice(0, 40),
@@ -103,17 +115,24 @@ export async function buatVa(input: VaInput): Promise<NicepayResult<VaResponse>>
         billingState: c.state.slice(0, 50),
         billingPostCd: '12870',
         billingCountry: "Indonesia",
+        userIP: '127.0.0.1',
         dbProcessUrl: process.env.NICEPAY_DB_PROCESS_URL,
+        cartData,
         bankCd: input.bankCd,
         vacctValidDt,
         vacctValidTm: '235959',
-    }, '/redirect/v2/registration')
+    }, '/direct/v2/registration')
 
     if (!hasil.ok) return hasil
     const d = hasil.data
+    const vacctNo = String(d.vacctNo ?? '')
+    if (!vacctNo) {
+        console.error('NICEPAY tidak mengembalikan nomor VA', { referenceNo: input.referenceNo, raw: d })
+        return { ok: false, error: 'NICEPAY tidak mengembalikan nomor VA', status: 502, code: 'VA_TIDAK_ADA', raw: d }
+    }
     return { ok: true, data: {
         tXid: String(d.tXid ?? ''),
-        vacctNo: String(d.vacctNo ?? ''),
+        vacctNo,
         referenceNo: String(d.referenceNo ?? input.referenceNo),
         amount: Number(d.amt ?? amount),
         bankCd: String(d.bankCd ?? ''),

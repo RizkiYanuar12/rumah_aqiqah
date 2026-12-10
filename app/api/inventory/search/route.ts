@@ -1,25 +1,29 @@
 import { NextResponse } from 'next/server'
-import { requireApiRole } from '@/lib/auth/auth'
+import { requireApiRole, bolehSemuaLokasi } from '@/lib/auth/auth'
 import { createAdminClient } from '@/lib/supabase/admin'
 
 // GET /api/inventory/search?q=nasi&limit=20
-// → { items: [{ sku, nama_barang, satuan, stock, hpp_average }] }
+// → { items: [{ sku, nama_barang, satuan, basis, stock, hpp_average }] }
+// stock = stok fisik dikurangi cadangan order belum rilis (v_stok_tersedia).
 export async function GET(req: Request) {
-  const auth = await requireApiRole(['seo', 'cso', 'branch_manager'])
+  const auth = await requireApiRole(['seo', 'cso', 'branch_manager', 'branch_operation'])
   if ('error' in auth) return NextResponse.json({ error: auth.error }, { status: auth.status })
-  if (!auth.idLokasi) {
+
+  const url = new URL(req.url)
+  const pilihLokasi = url.searchParams.get('lokasi')
+  const idLokasi = bolehSemuaLokasi(auth.role) ? (pilihLokasi ?? auth.idLokasi) : auth.idLokasi
+  if (!idLokasi) {
     return NextResponse.json({ error: 'Akun belum punya lokasi' }, { status: 400 })
   }
 
-  const url = new URL(req.url)
   const q = (url.searchParams.get('q') ?? '').trim().toLowerCase()
   const limit = Math.min(Math.max(Number(url.searchParams.get('limit')) || 20, 1), 50)
 
   const admin = createAdminClient()
   let query = admin
-    .from('stock_lokasi')
-    .select('sku,stock,hpp_average, inventory(sku,nama_barang,satuan,basis)')
-    .eq('id_lokasi', auth.idLokasi)
+    .from('v_stok_tersedia')
+    .select('sku,nama_barang,satuan,basis,stock_tersedia,hpp_average')
+    .eq('id_lokasi', idLokasi)
   if (q) {
     // Saring SKU di DB dulu (koma/tanda kurung dipecah parser or(), buang).
     const safe = q.replace(/[%(),]/g, '').trim()
@@ -40,17 +44,14 @@ export async function GET(req: Request) {
   if (error) return NextResponse.json({ error: error.message }, { status: 500 })
 
   const items = (data ?? [])
-    .map((r) => {
-      const inv = Array.isArray(r.inventory) ? r.inventory[0] : r.inventory
-      return {
-        sku: r.sku as string,
-        nama_barang: (inv as { nama_barang?: string } | null)?.nama_barang ?? (r.sku as string),
-        satuan: (inv as { satuan?: string } | null)?.satuan ?? '',
-        basis: (inv as { basis?: string } | null)?.basis ?? 'PORSI',
-        stock: Number(r.stock) || 0,
-        hpp_average: Number(r.hpp_average) || 0,
-      }
-    })
+    .map((r) => ({
+      sku: r.sku as string,
+      nama_barang: (r.nama_barang as string) || (r.sku as string),
+      satuan: (r.satuan as string) ?? '',
+      basis: (r.basis as string) ?? 'PORSI',
+      stock: Number(r.stock_tersedia) || 0,
+      hpp_average: Number(r.hpp_average) || 0,
+    }))
     .slice(0, limit)
 
   return NextResponse.json({ items })

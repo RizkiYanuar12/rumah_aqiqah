@@ -16,6 +16,7 @@
 *.sql
 *.csv
 *.pptx
+anti-slop
 
 # testing
 /coverage

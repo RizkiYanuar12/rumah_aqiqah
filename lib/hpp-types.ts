@@ -7,6 +7,8 @@ export type HppKomponenOpt = {
 // Baris master HPP (dipakai server & client; pure types).
 export type HppPriceRow = {
   hpp_components_id: string
+  jenis?: string
+  tipe?: string
   hpp_satuan: number
   harga_jual?: number | null
   berlaku_mulai: string | null
@@ -19,6 +21,9 @@ export type HppKomposisiRow = {
   kategori: string
   qty: number
   hpp_satuan: number
+  // HPP ada tapi periodenya belum berlaku pada tanggal acuan (ditampilkan, bukan dianggap kosong).
+  belum_berlaku?: boolean
+  berlaku_mulai?: string | null
 }
 
 export type HppPaket = {
@@ -41,6 +46,7 @@ export type AlternatifOpt = {
 // Grid harga jual per komponen (HEWAN / MASAKAN / NASI BOX) — harga_jual = total per (tipe, porsi).
 export type HargaJualGridRow = {
   hpp_components_id: string
+  jenis?: string
   tipe: string
   porsi: number
   harga_jual: number
@@ -51,6 +57,8 @@ export type HargaJualGridRow = {
 // Harga master per komponen + lokasi + periode (HPP satuan; harga_jual per unit utk ONGKIR/DEKORASI).
 export type HppPriceView = {
   hpp_components_id: string
+  jenis?: string
+  tipe?: string
   hpp_satuan: number
   harga_jual: number | null
   berlaku_mulai: string | null
@@ -58,6 +66,7 @@ export type HppPriceView = {
 }
 
 export type NilaiGrid = {
+  jenis: string
   tipe: string
   porsi: number
   harga_jual: number
@@ -76,11 +85,50 @@ export function normKategori(kategori: string | null | undefined): string {
   return String(kategori ?? '').toUpperCase().replace(/[^A-Z]/g, '')
 }
 
+// Mapping COA pendapatan per kategori komponen (selaras migrasi_coa_reset.sql §34).
+export const COA_PENDAPATAN_BY_KATEGORI: Record<string, string> = {
+  HEWAN: 'Penjualan Aqiqah',
+  MASAKAN: 'Pendapatan Masak',
+  NASIBOX: 'Pendapatan Nasi Box',
+  ONGKIR: 'Pendapatan Ongkos Kirim Reguler',
+  DEKORASI: 'Pendapatan Lain-lain',
+  FOTOGRAFER: 'Pendapatan Lain-lain',
+  LAINNYA: 'Pendapatan Lain-lain',
+}
+
+export const KATEGORI_KOMPONEN_OPTIONS = [
+  'HEWAN',
+  'MASAKAN',
+  'NASI BOX',
+  'ONGKIR',
+  'DEKORASI',
+  'FOTOGRAFER',
+  'LAINNYA',
+] as const
+
+// Ongkir hewan punya dua nama di master (lama + live); keduanya dianggap sama.
+export function adalahOngkirHewan(nama: string | null | undefined): boolean {
+  const n = String(nama ?? '').trim().toLowerCase()
+  return n === 'ongkir' || n === 'ongkir hewan aqiqah'
+}
+
 // Ongkir hanya untuk pengiriman jauh; tarif master dikenai per pengiriman.
 export const BATAS_ONGKIR_HEWAN_KM = 15
 
 export function jarakKenaOngkir(jarak: number | null | undefined): boolean {
   return jarak != null && Number.isFinite(jarak) && jarak > BATAS_ONGKIR_HEWAN_KM
+}
+
+// Ongkir hewan: nominal manual > 0 menang (jarak jadi info saja); kosong = tarif master
+// bila jarak kena ongkir. Dipakai UI & server agar hitungan tidak bercabang.
+export function hargaOngkirHewan(
+  manual: number | null | undefined,
+  jarakKm: number | null | undefined,
+  hargaMaster: number,
+): number {
+  const m = Number(manual)
+  if (Number.isFinite(m) && m > 0) return m
+  return jarakKenaOngkir(jarakKm) ? hargaMaster : 0
 }
 
 // Ongkir dekorasi: gratis sampai 10 km; di atasnya dikenai tarif per km kelebihan.
@@ -91,35 +139,58 @@ export function kmKelebihanDekorasi(jarak: number | null | undefined): number | 
   return jarak - BATAS_ONGKIR_DEKORASI_KM
 }
 
-// Baris harga yang masih berlaku untuk satu komponen, urut berlaku_mulai terbaru.
-function barisHargaAktif(rows: HppPriceRow[] | null, id: string, tanggal: string): HppPriceRow[] {
+const normJenis = (j: string | null | undefined) => String(j ?? '').trim().toLowerCase()
+
+// Baris harga yang masih berlaku untuk satu komponen+jenis+tipe, urut berlaku_mulai terbaru.
+function barisHargaAktif(
+  rows: HppPriceRow[] | null,
+  id: string,
+  tanggal: string,
+  jenis = '',
+  tipe?: string,
+): HppPriceRow[] {
   return (rows ?? [])
     .filter((r) => r.hpp_components_id === id)
+    .filter((r) => normJenis(r.jenis) === normJenis(jenis))
+    .filter((r) => tipe == null || String(r.tipe ?? '') === tipe)
     .filter((r) => (!r.berlaku_mulai || r.berlaku_mulai <= tanggal) && (!r.berlaku_sampai || r.berlaku_sampai >= tanggal))
     .sort((a, b) => String(b.berlaku_mulai ?? '').localeCompare(String(a.berlaku_mulai ?? '')))
 }
 
-export function pilihHargaHpp(rows: HppPriceRow[] | null, id: string, tanggal: string): number {
-  return Number(barisHargaAktif(rows, id, tanggal)[0]?.hpp_satuan) || 0
+export function pilihHargaHpp(
+  rows: HppPriceRow[] | null,
+  id: string,
+  tanggal: string,
+  jenis = '',
+  tipe?: string,
+): number {
+  return Number(barisHargaAktif(rows, id, tanggal, jenis, tipe)[0]?.hpp_satuan) || 0
 }
 
-// Harga jual per unit dari baris yang sama (khusus ONGKIR / DEKORASI).
-export function pilihHargaJualUnit(rows: HppPriceRow[] | null, id: string, tanggal: string): number {
-  return Number(barisHargaAktif(rows, id, tanggal)[0]?.harga_jual) || 0
+// Harga jual per unit dari baris yang sama (khusus ONGKIR / DEKORASI / FOTOGRAFER).
+export function pilihHargaJualUnit(
+  rows: HppPriceRow[] | null,
+  id: string,
+  tanggal: string,
+  jenis = '',
+): number {
+  return Number(barisHargaAktif(rows, id, tanggal, jenis)[0]?.harga_jual) || 0
 }
 
-// Selector grid: utamakan baris (tipe, porsi) persis; kalau tidak ada (mis. paket porsi
-// custom), pakai baris tipe yang sama dengan berlaku_mulai terbaru.
+// Selector grid: utamakan baris (jenis, tipe, porsi) persis; kalau tidak ada (mis. paket
+// porsi custom), pakai baris jenis+tipe yang sama dengan berlaku_mulai terbaru.
 export function pilihHargaJualRow(
   rows: HargaJualGridRow[] | null,
   id: string,
   tipe: string,
   porsi: number,
   tanggal: string,
+  jenis = '',
 ): HargaJualGridRow | null {
   const cari = normKategori(tipe)
   const aktif = (rows ?? [])
     .filter((r) => r.hpp_components_id === id && normKategori(r.tipe) === cari)
+    .filter((r) => normJenis(r.jenis) === normJenis(jenis))
     .filter((r) => (!r.berlaku_mulai || r.berlaku_mulai <= tanggal) && (!r.berlaku_sampai || r.berlaku_sampai >= tanggal))
     .map((r) => ({ ...r, porsi: Number(r.porsi), harga_jual: Number(r.harga_jual) }))
     .sort((a, b) => String(b.berlaku_mulai ?? '').localeCompare(String(a.berlaku_mulai ?? '')))
@@ -128,10 +199,11 @@ export function pilihHargaJualRow(
 
 // Satu rumus harga jual komponen untuk server (resolve) & client (modal custom).
 // HEWAN/MASAKAN = harga per unit komponen; NASI BOX = rate per porsi (qty = porsi);
-// ONGKIR/DEKORASI = harga per unit dari master hpp_components_price.
+// ONGKIR/DEKORASI/FOTOGRAFER = harga per unit dari master hpp_components_price.
 export function hitungHargaJualKomponen(input: {
   hpp_components_id: string
   kategori: string
+  jenis?: string
   tipe: string
   porsi: number
   hargaKomponen: HppPriceRow[] | null
@@ -139,12 +211,12 @@ export function hitungHargaJualKomponen(input: {
   tanggal: string
 }): { ok: true; harga_satuan: number } | { ok: false; error: string } {
   const kategori = normKategori(input.kategori)
-  if (kategori === 'ONGKIR' || kategori === 'DEKORASI') {
-    const harga = pilihHargaJualUnit(input.hargaKomponen, input.hpp_components_id, input.tanggal)
+  if (kategori === 'ONGKIR' || kategori === 'DEKORASI' || kategori === 'FOTOGRAFER') {
+    const harga = pilihHargaJualUnit(input.hargaKomponen, input.hpp_components_id, input.tanggal, input.jenis)
     return harga > 0 ? { ok: true, harga_satuan: harga } : { ok: false, error: 'harga jual belum diset' }
   }
   const row = input.tipe
-    ? pilihHargaJualRow(input.grid, input.hpp_components_id, input.tipe, input.porsi, input.tanggal)
+    ? pilihHargaJualRow(input.grid, input.hpp_components_id, input.tipe, input.porsi, input.tanggal, input.jenis)
     : null
   if (!row) return { ok: false, error: 'harga jual belum diset' }
   const harga = kategori === 'NASIBOX' ? Math.round(row.harga_jual / row.porsi) : row.harga_jual
@@ -153,12 +225,14 @@ export function hitungHargaJualKomponen(input: {
 
 // Validasi satu baris grid harga jual — dipakai setHargaJual (upsert) & ubahHargaJual (edit).
 export function validasiBarisGrid(input: {
+  jenis?: string
   tipe?: string
   porsi?: number
   harga_jual?: number
   berlaku_mulai?: string
   berlaku_sampai?: string | null
 }): { error: string } | { nilai: NilaiGrid } {
+  const jenis = String(input.jenis ?? '').trim()
   const tipe = String(input.tipe ?? '').trim().toUpperCase()
   if (!tipe) return { error: 'Tipe wajib diisi' }
   if (!Number.isInteger(input.porsi) || Number(input.porsi) < 1) return { error: 'Porsi harus bilangan bulat ≥ 1' }
@@ -169,6 +243,7 @@ export function validasiBarisGrid(input: {
   if (sampai && sampai < input.berlaku_mulai) return { error: 'Tanggal berakhir tidak boleh sebelum berlaku mulai' }
   return {
     nilai: {
+      jenis,
       tipe,
       porsi: Number(input.porsi),
       harga_jual: Number(input.harga_jual),
@@ -176,4 +251,92 @@ export function validasiBarisGrid(input: {
       berlaku_sampai: sampai,
     },
   }
+}
+
+// --- Periode HPP: keputusan simpan agar tidak menabrak EXCLUDE anti-overlap. ---
+
+export type HppPeriode = {
+  id: string
+  berlaku_mulai: string | null
+  berlaku_sampai: string | null
+}
+
+export type HppAksi =
+  // Update baris `id` menjadi periode baru; `potong` = id baris sebelumnya yang harus
+  // dipangkas ke X-1 karena kini beririsan.
+  | { aksi: 'update'; id: string; potong: string[] }
+  // Tutup baris `tutupId` di `tutupSampai`, lalu insert periode baru.
+  | { aksi: 'tutup-insert'; tutupId: string; tutupSampai: string }
+  | { aksi: 'insert' }
+
+export function tanggalSebelum(tanggal: string): string {
+  const d = new Date(`${tanggal}T00:00:00Z`)
+  d.setUTCDate(d.getUTCDate() - 1)
+  return d.toISOString().slice(0, 10)
+}
+
+// Invarian: maksimal satu periode open-ended (berlaku_sampai null) per kunci.
+// - Baris open-ended belum berlaku (mulai >= X) -> timpa baris itu (geser ke X), pangkas
+//   pendahulunya yang berakhir >= X.
+// - Baris open-ended sudah aktif (mulai < X) -> tutup di X-1 lalu insert.
+// - Tidak ada open-ended tapi ada baris tepat di X -> update baris itu.
+// - Selain itu -> insert.
+export function pilihAksiHpp(rows: HppPeriode[], X: string): HppAksi {
+  const urut = [...rows].sort((a, b) =>
+    String(a.berlaku_mulai ?? '').localeCompare(String(b.berlaku_mulai ?? '')),
+  )
+  const open = [...urut].reverse().find((r) => r.berlaku_sampai == null)
+  if (open) {
+    if (String(open.berlaku_mulai ?? '') >= X) {
+      const potong = urut
+        .filter((r) => r.id !== open.id)
+        .filter((r) => String(r.berlaku_sampai ?? '9999-12-31') >= X && String(r.berlaku_mulai ?? '') < X)
+        .map((r) => r.id)
+      return { aksi: 'update', id: open.id, potong }
+    }
+    return { aksi: 'tutup-insert', tutupId: open.id, tutupSampai: tanggalSebelum(X) }
+  }
+  const tepat = urut.find((r) => String(r.berlaku_mulai ?? '') === X)
+  if (tepat) return { aksi: 'update', id: tepat.id, potong: [] }
+  return { aksi: 'insert' }
+}
+
+// Komponen bertarif flat per unit: tidak memakai varian jenis/tipe.
+export const KATEGORI_UNIT = new Set(['ONGKIR', 'DEKORASI', 'FOTOGRAFER'])
+
+// HPP komponen: unit memakai baris flat (jenis/tipe diabaikan), lainnya memakai varian paket.
+export function pilihHargaHppKomponen(
+  rows: HppPriceRow[] | null,
+  id: string,
+  tanggal: string,
+  kategori: string,
+  jenis = '',
+  tipe?: string,
+): number {
+  const unit = KATEGORI_UNIT.has(normKategori(kategori))
+  return pilihHargaHpp(rows, id, tanggal, unit ? '' : jenis, unit ? undefined : tipe)
+}
+
+// Baris HPP terdekat yang belum berlaku (mulai setelah tanggal), unit-aware. Untuk ditampilkan
+// sebagai "belum berlaku" alih-alih dianggap kosong.
+export function pilihHppBerikut(
+  rows: HppPriceRow[] | null,
+  id: string,
+  tanggal: string,
+  kategori: string,
+  jenis = '',
+  tipe?: string,
+): { hpp_satuan: number; berlaku_mulai: string } | null {
+  const unit = KATEGORI_UNIT.has(normKategori(kategori))
+  const j = String(unit ? '' : jenis).trim().toLowerCase()
+  const t = unit ? undefined : tipe
+  const berikut = (rows ?? [])
+    .filter((r) => r.hpp_components_id === id)
+    .filter((r) => String(r.jenis ?? '').trim().toLowerCase() === j)
+    .filter((r) => t == null || String(r.tipe ?? '') === t)
+    .filter((r) => !!r.berlaku_mulai && r.berlaku_mulai > tanggal)
+    .sort((a, b) => String(a.berlaku_mulai ?? '').localeCompare(String(b.berlaku_mulai ?? '')))[0]
+  return berikut
+    ? { hpp_satuan: Number(berikut.hpp_satuan) || 0, berlaku_mulai: berikut.berlaku_mulai as string }
+    : null
 }

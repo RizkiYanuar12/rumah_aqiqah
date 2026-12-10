@@ -1,14 +1,22 @@
 import 'server-only'
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { normKategori } from './hpp-types'
-import { KONFIG_PO, nomorPo, totalPo, type JenisPo, type PoItem } from './po-konfigurasi'
+import { normKategori, pilihHargaHppKomponen, tanggalAcuan, type HppPriceRow } from './hpp-types'
+import {
+  gabungKeteranganOlahan,
+  KONFIG_PO,
+  nomorPo,
+  totalPo,
+  type JenisPo,
+  type PoItem,
+} from './po-konfigurasi'
 
 export { nomorPo, totalPo } from './po-konfigurasi'
 export type { JenisPo, PoItem } from './po-konfigurasi'
 
 export type PoData = {
   no_po: string | null
-  nama_vendor: string
+  nama_vendor: number | null
+  nama_vendor_label?: string
   rekening: string | null
   tgl_eksekusi: string | null
   kota: string | null
@@ -36,7 +44,15 @@ type OrderPo = {
   closing_id: string | number | null
 }
 
-type HewanRow = { nama_komponen: string | null; kategori_komponen: string | null; qty: number | null; hpp_satuan: number | null }
+type HewanRow = {
+  id_baris: string
+  nama_komponen: string | null
+  kategori_komponen: string | null
+  hpp_components_id: string | null
+  jenis: string | null
+  qty: number | null
+  hpp_satuan: number | null
+}
 
 const namaClosing = (c: ClosingEmbed): string | null =>
   (Array.isArray(c) ? c[0] : c)?.nama_customer ?? null
@@ -63,12 +79,36 @@ const jamWib = (iso?: string | null): string | null =>
 
 const toPoData = (r: Record<string, unknown>): PoData => ({
   no_po: (r.no_po as string | null) ?? null,
-  nama_vendor: (r.nama_vendor as string | null) ?? '',
+  nama_vendor: r.nama_vendor == null ? null : Number(r.nama_vendor),
+  nama_vendor_label: (r.nama_vendor_label as string | undefined) ?? undefined,
   rekening: (r.rekening as string | null) ?? null,
   tgl_eksekusi: (r.tgl_eksekusi as string | null) ?? null,
   kota: (r.kota as string | null) ?? null,
   items: Array.isArray(r.items) ? (r.items as PoItem[]) : [],
 })
+
+async function petaVendor(admin: SupabaseClient, jenis: JenisPo): Promise<Map<number, string>> {
+  const { data } = await admin
+    .from(KONFIG_PO[jenis].tabelVendor)
+    .select('id,nama')
+  return new Map(
+    ((data ?? []) as { id: number; nama: string | null }[]).map((v) => [
+      Number(v.id),
+      String(v.nama ?? ''),
+    ]),
+  )
+}
+
+async function namaVendor(admin: SupabaseClient, jenis: JenisPo, id: number | null): Promise<string> {
+  if (id == null) return ''
+  const { data } = await admin
+    .from(KONFIG_PO[jenis].tabelVendor)
+    .select('nama')
+    .eq('id', id)
+    .contains('privileges', [KONFIG_PO[jenis].privilege])
+    .maybeSingle()
+  return (data as { nama?: string | null } | null)?.nama ?? ''
+}
 
 async function bacaOrderPo(admin: SupabaseClient, orderId: number): Promise<OrderPo | null> {
   const { data } = await admin
@@ -79,15 +119,79 @@ async function bacaOrderPo(admin: SupabaseClient, orderId: number): Promise<Orde
   return (data as OrderPo | null) ?? null
 }
 
-async function komponenOrder(admin: SupabaseClient, orderId: number, kategori: string): Promise<HewanRow[]> {
-  const { data: lines } = await admin.from('order_lines').select('id_baris').eq('order_id', orderId)
-  const ids = ((lines ?? []) as { id_baris: string }[]).map((l) => l.id_baris)
+type BarisOrder = { id_baris: string; tipe: string }
+
+async function barisOrder(admin: SupabaseClient, orderId: number): Promise<BarisOrder[]> {
+  const { data } = await admin.from('order_lines').select('id_baris,paket(tipe)').eq('order_id', orderId)
+  return ((data ?? []) as {
+    id_baris: string
+    paket: { tipe: string | null } | { tipe: string | null }[] | null
+  }[]).map((l) => {
+    const paket = Array.isArray(l.paket) ? l.paket[0] : l.paket
+    return { id_baris: l.id_baris, tipe: String(paket?.tipe ?? '') }
+  })
+}
+
+async function komponenOrder(admin: SupabaseClient, ids: string[], kategori: string[]): Promise<HewanRow[]> {
   if (!ids.length) return []
   const { data } = await admin
     .from('order_line_components')
-    .select('nama_komponen,kategori_komponen,qty,hpp_satuan')
+    .select('id_baris,nama_komponen,kategori_komponen,hpp_components_id,jenis,qty,hpp_satuan')
     .in('id_baris', ids)
-  return ((data ?? []) as HewanRow[]).filter((r) => normKategori(r.kategori_komponen) === kategori)
+  const filter = new Set(kategori.map(normKategori))
+  return ((data ?? []) as HewanRow[]).filter((r) => filter.has(normKategori(r.kategori_komponen)))
+}
+
+// Harga PO final: master HPP yang berlaku pada tanggal transaksi, fallback snapshot order.
+async function hargaFinalPo(
+  admin: SupabaseClient,
+  order: OrderPo,
+  komponen: HewanRow[],
+  tipeByBaris: Map<string, string>,
+): Promise<number[]> {
+  const fallback = komponen.map((h) => Number(h.hpp_satuan ?? 0))
+  if (!order.id_lokasi) return fallback
+  const ids = [...new Set(komponen.map((h) => h.hpp_components_id).filter((id): id is string => !!id))]
+  if (!ids.length) return fallback
+  const tanggal = tanggalAcuan(order.tanggal_transaksi ?? order.waktu_kirim ?? undefined)
+  const { data } = await admin
+    .from('hpp_components_price')
+    .select('hpp_components_id,jenis,tipe,hpp_satuan,harga_jual,berlaku_mulai,berlaku_sampai')
+    .eq('id_lokasi', order.id_lokasi)
+    .in('hpp_components_id', ids)
+  const rows = (data ?? []) as HppPriceRow[]
+  return komponen.map((h, i) => {
+    if (!h.hpp_components_id) return fallback[i]
+    const master = pilihHargaHppKomponen(
+      rows,
+      h.hpp_components_id,
+      tanggal,
+      h.kategori_komponen ?? '',
+      h.jenis ?? '',
+      tipeByBaris.get(h.id_baris) ?? '',
+    )
+    return master > 0 ? master : fallback[i]
+  })
+}
+
+async function keteranganOlahan(admin: SupabaseClient, ids: string[]): Promise<Map<string, string>> {
+  if (!ids.length) return new Map()
+  const { data } = await admin
+    .from('order_olahan')
+    .select('id_baris,nama_olahan,kategori')
+    .in('id_baris', ids)
+  const perBaris = new Map<string, { nama_olahan: string | null; kategori: string | null }[]>()
+  for (const r of (data ?? []) as { id_baris: string; nama_olahan: string | null; kategori: string | null }[]) {
+    const rows = perBaris.get(r.id_baris) ?? []
+    rows.push(r)
+    perBaris.set(r.id_baris, rows)
+  }
+  const hasil = new Map<string, string>()
+  for (const [id, rows] of perBaris) {
+    const teks = gabungKeteranganOlahan(rows)
+    if (teks) hasil.set(id, teks)
+  }
+  return hasil
 }
 
 async function keteranganAnak(admin: SupabaseClient, closingId: string | number | null) {
@@ -111,36 +215,51 @@ export async function pratinjauPo(jenis: JenisPo, admin: SupabaseClient, orderId
   const order = await bacaOrderPo(admin, orderId)
   if (!order) return null
 
-  const [{ data: po }, komponen, keterangan, { data: lokasi }] = await Promise.all([
+  const baris = await barisOrder(admin, orderId)
+  const barisIds = baris.map((b) => b.id_baris)
+  const tipeByBaris = new Map(baris.map((b) => [b.id_baris, b.tipe]))
+  const [{ data: po }, komponen, keterangan, olahan, { data: lokasi }] = await Promise.all([
     admin.from(cfg.tabel).select('*').eq('id_pesanan', orderId).maybeSingle(),
-    komponenOrder(admin, orderId, cfg.kategori),
-    keteranganAnak(admin, order.closing_id),
+    komponenOrder(admin, barisIds, jenis === 'masak' ? ['MASAKAN', 'NASIBOX'] : [cfg.kategori]),
+    jenis === 'hewan' ? keteranganAnak(admin, order.closing_id) : Promise.resolve(null),
+    jenis === 'masak' ? keteranganOlahan(admin, barisIds) : Promise.resolve(new Map<string, string>()),
     order.id_lokasi
       ? admin.from('lokasi').select('nama').eq('id_lokasi', order.id_lokasi).maybeSingle()
       : Promise.resolve({ data: null }),
   ])
+  const harga = await hargaFinalPo(admin, order, komponen, tipeByBaris)
 
   const jam_kirim = jamWib(order.waktu_kirim)
   const tgl = tanggalWib(order.waktu_penyembelihan ?? order.tanggal_transaksi ?? order.waktu_kirim)
   const preview: PoData = {
     no_po: null,
-    nama_vendor: '',
+    nama_vendor: null,
     rekening: null,
     tgl_eksekusi: tgl,
     kota: (lokasi as { nama?: string } | null)?.nama ?? null,
-    items: komponen.map((h) => ({
+    items: komponen.map((h, i) => ({
       nama_customer: namaClosing(order.closing),
       item: h.nama_komponen ?? cfg.label,
-      keterangan,
+      tgl_penyembelihan: tgl,
+      tgl_kirim: tanggalWib(order.waktu_kirim),
+      keterangan: jenis === 'masak' ? (olahan.get(h.id_baris) ?? null) : keterangan,
       jam_kirim,
-      harga: Number(h.hpp_satuan ?? 0),
+      harga: harga[i],
       qty: Number(h.qty ?? 0),
     })),
   }
 
+  const poData = po ? toPoData(po as Record<string, unknown>) : null
+  if (poData) {
+    poData.items = poData.items.map((it, i) => {
+      const final = preview.items[i]
+      return final && final.item === it.item ? { ...it, harga: final.harga } : it
+    })
+  }
+
   return {
     order: { id_pesanan: order.id_pesanan, id_lokasi: order.id_lokasi, nama_customer: namaClosing(order.closing) },
-    po: po ? toPoData(po as Record<string, unknown>) : null,
+    po: poData,
     preview,
   }
 }
@@ -179,17 +298,33 @@ export async function simpanPo(
   jenis: JenisPo,
   admin: SupabaseClient,
   orderId: number,
-  input: { nama_vendor: string; rekening: string | null },
+  input: { nama_vendor: number; rekening: string | null; keterangan?: unknown },
   userId: string,
 ): Promise<{ po?: PoData; error?: string }> {
   const p = await pratinjauPo(jenis, admin, orderId)
   if (!p) return { error: 'Order tidak ditemukan' }
   if (!p.preview.items.length) return { error: `Order belum punya komponen ${KONFIG_PO[jenis].label}` }
 
-  const nama_vendor = input.nama_vendor.trim()
-  if (!nama_vendor) return { error: 'Nama vendor wajib diisi' }
+  const idVendor = Number(input.nama_vendor)
+  if (!Number.isInteger(idVendor) || idVendor <= 0) return { error: 'Vendor wajib dipilih' }
+  const labelVendor = await namaVendor(admin, jenis, idVendor)
+  if (!labelVendor) return { error: 'Vendor tidak ditemukan' }
   const tgl = p.preview.tgl_eksekusi
   if (!tgl) return { error: 'Tanggal eksekusi tidak tersedia' }
+
+  let items = p.preview.items
+  if ((jenis === 'masak' || jenis === 'dekorasi' || jenis === 'fotografer') && input.keterangan !== undefined) {
+    const ket = input.keterangan
+    if (!Array.isArray(ket) || ket.some((k) => typeof k !== 'string' || k.length > 500)) {
+      return { error: 'Keterangan tidak valid (maks 500 karakter per baris)' }
+    }
+    items = items.map((it, i) =>
+      i < ket.length ? { ...it, keterangan: (ket[i] as string).trim() || null } : it,
+    )
+  }
+  if (items.some((it) => Number(it.harga) <= 0)) {
+    return { error: 'Harga beli belum tersedia untuk semua item pada tanggal transaksi' }
+  }
 
   const { data: saved, error } = await admin
     .from(KONFIG_PO[jenis].tabel)
@@ -197,11 +332,11 @@ export async function simpanPo(
       {
         id_pesanan: orderId,
         no_po: p.po?.no_po ?? nomorPo(tgl, orderId, jenis),
-        nama_vendor,
+        nama_vendor: idVendor,
         rekening: input.rekening?.trim() || null,
         tgl_eksekusi: tgl,
         kota: p.preview.kota,
-        items: p.preview.items,
+        items,
       },
       { onConflict: 'id_pesanan' },
     )
@@ -214,14 +349,14 @@ export async function simpanPo(
     const err = await tulisPengeluaran(
       admin,
       jenis,
-      { id: row.id as string | number, no_po: row.no_po as string, nama_vendor, items: p.preview.items },
+      { id: row.id as string | number, no_po: row.no_po as string, nama_vendor: labelVendor, items },
       p.order.id_lokasi,
       userId,
     )
     if (err) return { error: err }
   }
 
-  return { po: toPoData(row) }
+  return { po: { ...toPoData(row), nama_vendor_label: labelVendor } }
 }
 
 export async function ubahStatusPo(
@@ -234,6 +369,7 @@ export async function ubahStatusPo(
   const cfg = KONFIG_PO[jenis]
   const { data: po } = await admin.from(cfg.tabel).select('*').eq('id_pesanan', orderId).maybeSingle()
   if (!po) return { error: 'PO belum dibuat', code: 404 }
+  const labelVendor = await namaVendor(admin, jenis, Number(po.nama_vendor))
 
   if (status === 'PAID') {
     const order = await bacaOrderPo(admin, orderId)
@@ -244,7 +380,7 @@ export async function ubahStatusPo(
       {
         id: po.id as string | number,
         no_po: po.no_po as string,
-        nama_vendor: po.nama_vendor as string,
+        nama_vendor: labelVendor,
         items: (po.items ?? []) as PoItem[],
       },
       order.id_lokasi,
@@ -265,7 +401,12 @@ export async function ubahStatusPo(
     .eq('id', po.id as string | number)
   if (error) return { error: error.message, code: 500 }
 
-  return { po: toPoData({ ...(po as Record<string, unknown>), status }) }
+  return {
+    po: {
+      ...toPoData({ ...(po as Record<string, unknown>), status }),
+      nama_vendor_label: labelVendor,
+    },
+  }
 }
 
 export async function listPo(jenis: JenisPo, admin: SupabaseClient): Promise<PoRow[]> {
@@ -276,6 +417,7 @@ export async function listPo(jenis: JenisPo, admin: SupabaseClient): Promise<PoR
     )
     .order('created_at', { ascending: false })
 
+  const labels = await petaVendor(admin, jenis)
   return ((data ?? []) as (Record<string, unknown> & {
     orders?: { closing?: ClosingEmbed } | { closing?: ClosingEmbed }[]
   })[]).map((r) => {
@@ -284,6 +426,7 @@ export async function listPo(jenis: JenisPo, admin: SupabaseClient): Promise<PoR
     return {
       ...(rest as unknown as Omit<PoRow, 'nama_customer'>),
       nama_customer: namaClosing(order?.closing ?? null),
+      nama_vendor_label: labels.get(Number(r.nama_vendor)) ?? '',
     }
   })
 }

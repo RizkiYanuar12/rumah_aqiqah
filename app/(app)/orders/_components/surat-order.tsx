@@ -1,8 +1,10 @@
 'use client'
 
 import Image from 'next/image'
+import { useEffect } from 'react'
 import { Download, X } from 'lucide-react'
 import { fmtDate, fmtRp } from '@/lib/utils/format'
+import { adalahOngkirHewan, normKategori } from '@/lib/hpp-types'
 import type { Tagihan } from '@/lib/payments/types'
 import type { OrderRow } from '../daftar-orders'
 
@@ -12,8 +14,8 @@ export type SuratAnak = {
   tempat_lahir: string
   jenis_kelamin: string
   nama_ayah: string
-  nama_ibu: string
-  keterangan: string | null
+  nama_ibu: string,
+  keterangan: string
 }
 
 const OLAHAN_LABEL: Record<string, string> = {
@@ -29,12 +31,12 @@ const TRACKING: Record<string, string> = {
 
 const fmtHari = (iso?: string | null) =>
   !iso || isNaN(+new Date(iso))
-    ? '—'
+    ? '-'
     : `${new Intl.DateTimeFormat('id-ID', { weekday: 'long', timeZone: 'Asia/Jakarta' }).format(new Date(iso))}, ${fmtDate(iso).replace(/\//g, '-')}`
 
 const fmtJam = (iso?: string | null) =>
   !iso || isNaN(+new Date(iso))
-    ? '—'
+    ? '-'
     : `${new Intl.DateTimeFormat('id-ID', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Jakarta' }).format(new Date(iso))} WIB`
 
 const paketOf = (li: OrderRow['order_lines'][number]) =>
@@ -69,27 +71,47 @@ export default function SuratOrder({
   closerNama?: string | null
   onClose: () => void
 }) {
-  const sic = order.closing?.sic_mappings
-  const sumber = Array.isArray(sic) ? sic[0]?.sumber_informasi : sic?.sumber_informasi
   const lines = (order.order_lines ?? []).filter((li) => li.kategori === 'PAKET')
   const total = Number(order.harga_final) || 0
   const diskon = Number(order.diskon) || 0
   const terbayar = tagihan?.totalTerbayar ?? 0
   const sisa = tagihan?.sisaBayar ?? Math.max(0, total - terbayar)
   const tracking = TRACKING[tagihan?.statusBayar ?? 'BELUM_BAYAR'] ?? 'Menunggu Pembayaran'
+  const komponenSnapshot = (order.order_lines ?? []).flatMap((line) => line.order_line_components ?? [])
+  const totalKomponen = (items: typeof komponenSnapshot) =>
+    items.reduce((sum, item) => sum + Number(item.qty) * Number(item.harga_satuan), 0)
+  const ongkirHewan = komponenSnapshot.filter(
+    (item) => normKategori(item.kategori_komponen) === 'ONGKIR' && adalahOngkirHewan(item.nama_komponen),
+  )
+  const ongkirDekorasi = komponenSnapshot.filter(
+    (item) => normKategori(item.kategori_komponen) === 'ONGKIR' && item.nama_komponen.trim().toLowerCase() === 'ongkir dekorasi',
+  )
+  const dekorasi = komponenSnapshot.filter((item) => normKategori(item.kategori_komponen) === 'DEKORASI')
+
+  const namaCustomer = (order.closing?.nama_customer ?? '').replace(/[\\/:*?"<>|]/g, '').trim()
+
+  // Judul halaman sebagai nama default "Save as PDF".
+  useEffect(() => {
+    const judulAwal = document.title
+    document.title = `Detail Order ${namaCustomer || order.id_pesanan}.pdf`
+    return () => {
+      document.title = judulAwal
+    }
+  }, [namaCustomer, order.id_pesanan])
 
   return (
     <div
       role="dialog"
       aria-modal="true"
       aria-label={`Surat detail order ${order.closing?.nama_customer ?? ''}`}
+      data-cetak-wrapper
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose()
       }}
     >
       <div
-        data-surat
+        data-cetak
         className="max-h-[92vh] w-[min(1000px,96vw)] overflow-y-auto rounded-xl border bg-white text-neutral-900 shadow-2xl"
       >
       <div className="no-print sticky top-0 z-10 flex items-center justify-between gap-3 border-b bg-white px-5 py-3">
@@ -98,7 +120,7 @@ export default function SuratOrder({
           <button
             type="button"
             onClick={() => window.print()}
-            className="inline-flex min-h-9 items-center gap-1.5 rounded-lg bg-brand px-3 text-sm font-semibold text-white hover:bg-brand-hover focus-visible:ring-2 focus-visible:ring-emas focus-visible:outline-none"
+            className="inline-flex min-h-11 items-center gap-1.5 rounded-lg bg-brand px-3 text-sm font-semibold text-white hover:bg-brand-hover focus-visible:ring-2 focus-visible:ring-emas focus-visible:outline-none"
           >
             <Download className="size-4" aria-hidden />
             Unduh PDF
@@ -107,7 +129,7 @@ export default function SuratOrder({
             type="button"
             onClick={onClose}
             aria-label="Tutup pratinjau"
-            className="inline-flex size-9 items-center justify-center rounded-lg border hover:bg-neutral-100 focus-visible:ring-2 focus-visible:ring-emas focus-visible:outline-none"
+            className="inline-flex size-11 items-center justify-center rounded-lg border hover:bg-neutral-100 focus-visible:ring-2 focus-visible:ring-emas focus-visible:outline-none"
           >
             <X className="size-4" aria-hidden />
           </button>
@@ -136,15 +158,14 @@ export default function SuratOrder({
         <div className="mt-4 grid grid-cols-1 gap-x-8 gap-y-1 sm:grid-cols-2">
           <Baris label="Id Transaksi" value={order.id_pesanan} />
           <Baris label="Tgl. Transaksi" value={fmtDate(order.tanggal_transaksi)} />
-          <Baris label="Nama Customer" value={order.closing?.nama_customer ?? '—'} />
-          <Baris label="Jenis" value={order.closing?.jenis_customer ?? '—'} />
-          <Baris label="No. Handphone" value={order.closing?.no_hp ?? '—'} />
-          <Baris label="Tipe" value={order.tipe_pembayaran ?? '—'} />
-          <Baris label="Email" value={order.closing?.email_customer ?? '—'} />
-          <Baris label="Payment Methode" value={order.metode_pembayaran ?? '—'} />
-          <Baris label="Alamat" value={order.closing?.alamat ?? '—'} />
-          <Baris label="Sumber Informasi" value={sumber ?? '—'} />
-          <Baris label="Closer" value={closerNama ?? '—'} />  
+          <Baris label="Nama Customer" value={order.closing?.nama_customer ?? '-'} />
+          <Baris label="Jenis" value={order.closing?.jenis_customer ?? '-'} />
+          <Baris label="No. Handphone" value={order.closing?.no_hp ?? '-'} />
+          <Baris label="Tipe" value={order.tipe_pembayaran ?? '-'} />
+          <Baris label="Email" value={order.closing?.email_customer ?? '-'} />
+          <Baris label="Payment Methode" value={order.metode_pembayaran ?? '-'} />
+          <Baris label="Alamat" value={order.closing?.alamat ?? '-'} />
+          <Baris label="Closer" value={closerNama ?? '-'} />
         </div>
 
         <h3 className="mt-5 border border-neutral-300 bg-neutral-100 px-2 py-1 text-[11px] font-bold tracking-[0.15em] uppercase">
@@ -174,13 +195,13 @@ export default function SuratOrder({
                   <td className="border border-neutral-300 px-2 py-1">{a.jenis_kelamin}</td>
                   <td className="border border-neutral-300 px-2 py-1">{a.nama_ayah}</td>
                   <td className="border border-neutral-300 px-2 py-1">{a.nama_ibu}</td>
-                  <td className="border border-neutral-300 px-2 py-1">{a.keterangan ?? '—'}</td>
+                  <td className="border border-neutral-300 px-2 py-1">{a.keterangan}</td>
                 </tr>
               ))
             ) : (
               <tr>
                 <td colSpan={7} className="border border-neutral-300 px-2 py-2 text-center text-neutral-500">
-                  —
+                  -
                 </td>
               </tr>
             )}
@@ -217,7 +238,7 @@ export default function SuratOrder({
                         ? (li.order_olahan ?? [])
                             .map((ol) => `${ol.nama_olahan} (${OLAHAN_LABEL[ol.kategori] ?? ol.kategori})`)
                             .join(', ')
-                        : '—'}
+                        : '-'}
                     </td>
                   </tr>
                 )
@@ -231,6 +252,26 @@ export default function SuratOrder({
             )}
           </tbody>
         </table>
+
+        <section className="mt-4 rounded border border-neutral-300 px-3 py-2">
+          <h3 className="text-[11px] font-bold tracking-[0.15em] uppercase">Rincian Ongkir &amp; Dekorasi</h3>
+          <dl className="mt-1 grid gap-x-6 gap-y-0.5 sm:grid-cols-2">
+            <div className="flex justify-between gap-4">
+              <dt className="text-neutral-500">Ongkir Hewan Aqiqah</dt>
+              <dd className="font-medium tabular-nums">{fmtRp(totalKomponen(ongkirHewan))}</dd>
+            </div>
+            <div className="flex justify-between gap-4">
+              <dt className="text-neutral-500">Ongkir Dekorasi</dt>
+              <dd className="font-medium tabular-nums">{fmtRp(totalKomponen(ongkirDekorasi))}</dd>
+            </div>
+            {dekorasi.length > 0 && (
+              <div className="flex justify-between gap-4">
+                <dt className="text-neutral-500">Harga Dekorasi</dt>
+                <dd className="font-medium tabular-nums">{fmtRp(totalKomponen(dekorasi))}</dd>
+              </div>
+            )}
+          </dl>
+        </section>
 
         <div className="mt-4 grid gap-4 sm:grid-cols-2">
           <div className="space-y-0.5">

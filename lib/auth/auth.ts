@@ -7,6 +7,17 @@ export const ROLES_SEMUA_LOKASI = ['branch_operation', 'finance']
 
 export const bolehSemuaLokasi = (role: string) => ROLES_SEMUA_LOKASI.includes(role)
 
+// Lokasi efektif: role pusat pilih dari body, role cabang terkunci ke sesi.
+export function lokasiDari(
+  auth: { role: string; idLokasi?: string },
+  body: { id_lokasi?: unknown } | null,
+) {
+  if (bolehSemuaLokasi(auth.role)) {
+    return typeof body?.id_lokasi === 'string' ? body.id_lokasi : undefined
+  }
+  return auth.idLokasi
+}
+
 export async function requireRole(allowed: string[]){
     const supabase = await createClient()
     const {data } = await supabase.auth.getClaims()

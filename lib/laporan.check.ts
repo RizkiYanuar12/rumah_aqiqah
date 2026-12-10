@@ -1,7 +1,7 @@
 // Jalankan: node lib/laporan.check.ts (Node 24 menjalankan TS langsung; specifier .ts wajib).
 import assert from 'node:assert/strict'
 // @ts-expect-error -- Node 24 butuh specifier .ts, tsc hanya mengizinkan lewat flag.
-import { hitungArusKas, hitungTagihanBelumDibayar } from './laporan.ts'
+import { daftarTagihanBelumDibayar, hitungArusKas, hitungTagihanBelumDibayar, marginPersen } from './laporan.ts'
 
 const lokasiOrder = { 1: 'PUSAT', 2: 'BDG-RAYA', 3: 'PUSAT' }
 
@@ -99,5 +99,28 @@ assert.deepEqual(
   hitungTagihanBelumDibayar(tagihanRows, { 1: 'SELESAI', 2: 'SELESAI', 3: 'DIPROSES', 4: 'BATAL' }, '2026-11-19'),
   { belumCount: 2, belumNominal: 150000, tempoCount: 1, tempoNominal: 100000 },
 )
+
+const tagihanDetail = daftarTagihanBelumDibayar(
+  [
+    { id_pesanan: 1, id_lokasi: 'PUSAT', nama_customer: 'A', tanggal_transaksi: '2026-11-01', tanggal_kirim: '2026-11-10', nominal_total: 200000, status_bayar: 'BELUM_BAYAR', sisa_bayar: 100000 },
+    { id_pesanan: 1, id_lokasi: 'PUSAT', nama_customer: 'A', tanggal_transaksi: '2026-11-01', tanggal_kirim: '2026-11-10', nominal_total: 200000, status_bayar: 'BELUM_BAYAR', sisa_bayar: 100000 },
+    { id_pesanan: 2, id_lokasi: 'BDG-RAYA', nama_customer: 'B', tanggal_transaksi: '2026-11-02', tanggal_kirim: '2026-11-25', nominal_total: 150000, status_bayar: 'BELUM_BAYAR', sisa_bayar: 50000 },
+    { id_pesanan: 3, id_lokasi: 'PUSAT', nama_customer: 'C', tanggal_transaksi: '2026-11-03', tanggal_kirim: '2026-11-01', nominal_total: 100000, status_bayar: 'LUNAS', sisa_bayar: 0 },
+  ],
+  { 1: 'SELESAI', 2: 'DIPROSES', 3: 'SELESAI' },
+  '2026-11-19',
+)
+assert.deepEqual(
+  tagihanDetail.map((r) => [r.id_pesanan, r.status, r.sisa_bayar]),
+  [
+    [1, 'Telat bayar', 100000],
+    [2, 'Menunggu pembayaran', 50000],
+  ],
+)
+
+assert.equal(marginPersen(250, 1000), '25%')
+assert.equal(marginPersen(333, 1000), '33,3%')
+assert.equal(marginPersen(-100, 1000), '-10%')
+assert.equal(marginPersen(100, 0), '—')
 
 console.log('laporan self-check ok')

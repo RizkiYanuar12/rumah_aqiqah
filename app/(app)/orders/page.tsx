@@ -12,9 +12,9 @@ export default async function OrdersPage() {
   let q = admin
     .from('orders')
     .select(
-      'id_pesanan,status,tipe_pembayaran, metode_pembayaran,harga_final,qty,diskon,waktu_kirim,waktu_tiba,waktu_penyembelihan,tanggal_transaksi,created_at,closer_id' +
+      'id_pesanan,id_lokasi,status,tipe_pembayaran, metode_pembayaran,harga_final,qty,diskon,waktu_kirim,waktu_tiba,waktu_penyembelihan,tanggal_transaksi,created_at,closer_id,stok_dilepas_at,stok_rilis_error' +
         ',closing(id,nama_customer,no_hp,email_customer,alamat,jenis_customer,id_sumber_informasi,sic_mappings(sumber_informasi))' +
-        `,order_lines(${ORDER_LINES_SELECT},order_line_components(qty,hpp_satuan))` +
+        `,order_lines(${ORDER_LINES_SELECT},order_line_components(nama_komponen,kategori_komponen,qty,harga_satuan,hpp_satuan))` +
         ',order_items(sku,qty,id_baris,hpp_snapshot)',
     )
     .order('waktu_kirim', { ascending: true })
@@ -52,7 +52,7 @@ export default async function OrdersPage() {
         id_baris: string
         jenis_baris?: string | null
         qty: number
-        order_line_components?: { qty: number; hpp_satuan: number }[]
+        order_line_components?: { qty: number; harga_satuan: number; hpp_satuan: number }[]
       }[]
     ).map((li) => {
       const hppKomponen = (li.order_line_components ?? []).reduce(
@@ -115,6 +115,10 @@ export default async function OrdersPage() {
       canPay={role === 'seo' || role === 'cso' || role === 'finance' || role === 'branch_manager'}
       canMakeVa={role === 'seo' || role === 'cso' || role === 'branch_manager'}
       canPo={role === 'cso' || role === 'branch_manager'}
+      canDelete={role === 'seo' || role === 'cso' || role === 'branch_manager'}
+      role={role}
+      userId={userId}
+      idLokasi={idLokasi}
     />
   )
 }

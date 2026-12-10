@@ -4,9 +4,10 @@ import { resolveRincian } from './resolve'
 import { insertRincian, cleanupOrder } from './persist'
 import { OrderDetailIn, OrderResult } from './types'
 
-// Buat order. Stok dipotong otomatis oleh trigger DB trg_order_items_stok
-// resolveRincian di atas tetap cek dulu agar error ramah ("Stok kurang: ...");
-// trigger jadi jaring pengaman atomik untuk race.
+// Buat order. Stok tidak dipotong saat order dibuat: order_items hanya menjadi
+// cadangan (lihat v_stok_tersedia). Pengeluaran nyata terjadi saat order LUNAS
+// dan memasuki H-1 dari jadwal kirim oleh cron /api/cron/lepas-stok.
+// resolveRincian tetap cek stok tersedia dulu agar error ramah di form.
 export async function createOrderFromDetail(admin: SupabaseClient, input: OrderDetailIn): Promise<OrderResult> {  const fail = (error: string, status = 400): OrderResult => ({ ok: false, error, status })
 
   const now = new Date().toISOString()

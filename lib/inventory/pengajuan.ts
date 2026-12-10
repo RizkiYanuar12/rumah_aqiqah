@@ -10,6 +10,13 @@ export type PengajuanResult =
 
 type PutusanResult = { ok: true; batchId: string; sku: string } | { ok: false; error: string; status: number }
 
+function qtyOpsional(value: unknown, label: string): { ok: true; qty: number | undefined } | { ok: false; error: string } {
+  if (value === undefined || value === null || value === '') return { ok: true, qty: undefined }
+  const n = Number(value)
+  if (!Number.isInteger(n) || n < 1) return { ok: false, error: `${label} harus bilangan bulat > 0` }
+  return { ok: true, qty: n }
+}
+
 export async function buatPengajuan(
   admin: SupabaseClient,
   input: { idLokasi: string; userId: string; items: PengajuanItemIn[] },
@@ -118,46 +125,45 @@ export async function buatPengajuan(
 
 export async function setujuiPengajuan(
   admin: SupabaseClient,
-  input: { batchId: string; sku: string },
+  input: { batchId: string; sku: string; qty?: number },
 ): Promise<PutusanResult> {
   const fail = (error: string, status = 400): PutusanResult => ({ ok: false, error, status })
-  const { error } = await admin.rpc('setujui_pengajuan', { p_batch_id: input.batchId, p_sku: input.sku })
+  const { error } = await admin.rpc('setujui_pengajuan', {
+    p_batch_id: input.batchId,
+    p_sku: input.sku,
+    p_qty: input.qty ?? null,
+  })
   if (error) return fail(error.message)
   return { ok: true, batchId: input.batchId, sku: input.sku }
 }
 
 export async function kirimPengajuan(
   admin: SupabaseClient,
-  input: { batchId: string; sku: string; oleh?: string },
+  input: { batchId: string; sku: string; oleh?: string; qty?: number },
 ): Promise<PutusanResult> {
   const fail = (error: string, status = 400): PutusanResult => ({ ok: false, error, status })
-  const { data: row } = await admin
-    .from('pengajuan')
-    .select('status')
-    .eq('batch_id', input.batchId)
-    .eq('sku', input.sku)
-    .single()
-  if (!row) return fail('Pengajuan tidak ditemukan', 404)
-  const item = row as { status: string }
-  if (item.status !== 'DISETUJUI') return fail('Hanya yang DISETUJUI bisa dikirim')
-  const now = new Date().toISOString()
-  const { error } = await admin
-    .from('pengajuan')
-    .update({
-      status: 'DIKIRIM',
-      dikirim_oleh: input.oleh ?? null,
-      dikirim_at: input.oleh ? now : null,
-    })
-    .eq('batch_id', input.batchId)
-    .eq('sku', input.sku)
-  if (error) return fail(error.message, 500)
-  if (input.oleh) {
-    await admin
-      .from('mutasi_stock')
-      .update({ dikirim_oleh: input.oleh, dikirim_at: now })
-      .eq('id_batch', input.batchId)
-      .eq('sku', input.sku)
-  }
+  const qty = qtyOpsional(input.qty, 'Qty kirim')
+  if (!qty.ok) return fail(qty.error)
+  const { error } = await admin.rpc('kirim_pengajuan', {
+    p_batch_id: input.batchId,
+    p_sku: input.sku,
+    p_qty: qty.qty ?? null,
+    p_oleh: input.oleh ?? null,
+  })
+  if (error) return fail(error.message)
+  return { ok: true, batchId: input.batchId, sku: input.sku }
+}
+
+export async function batalPengajuanPusat(
+  admin: SupabaseClient,
+  input: { batchId: string; sku: string },
+): Promise<PutusanResult> {
+  const fail = (error: string, status = 400): PutusanResult => ({ ok: false, error, status })
+  const { error } = await admin.rpc('batalkan_pengajuan', {
+    p_batch_id: input.batchId,
+    p_sku: input.sku,
+  })
+  if (error) return fail(error.message)
   return { ok: true, batchId: input.batchId, sku: input.sku }
 }
 
@@ -193,7 +199,11 @@ export async function tolakPengajuan(
 
 export async function putuskanPengajuanBatch(
   admin: SupabaseClient,
-  input: { batchId: string; keputusan: { sku: string; aksi: 'setuju' | 'tolak'; alasan?: string }[]; oleh: string },
+  input: {
+    batchId: string
+    keputusan: { sku: string; aksi: 'setuju' | 'tolak'; alasan?: string; qty?: number }[]
+    oleh: string
+  },
 ): Promise<
   | { ok: true; batchId: string; hasil: { sku: string; status: string }[] }
   | { ok: false; error: string; status: number }
@@ -201,7 +211,7 @@ export async function putuskanPengajuanBatch(
   const fail = (error: string, status = 400) => ({ ok: false as const, error, status })
   if (!input.keputusan.length) return fail('Tentukan keputusan minimal satu barang')
 
-  const map = new Map<string, { aksi: 'setuju' | 'tolak'; alasan: string }>()
+  const map = new Map<string, { aksi: 'setuju' | 'tolak'; alasan: string; qty?: number }>()
   for (const it of input.keputusan) {
     const sku = String(it?.sku ?? '').trim()
     if (!sku) return fail('SKU wajib diisi')
@@ -210,7 +220,9 @@ export async function putuskanPengajuanBatch(
     const alasan = String(it?.alasan ?? '').trim()
     if (aksi === 'tolak' && !alasan) return fail('Alasan penolakan wajib diisi: ' + sku)
     if (aksi === 'tolak' && alasan.length > 500) return fail('Alasan penolakan maksimal 500 karakter')
-    map.set(sku, { aksi, alasan })
+    const qty = qtyOpsional(it?.qty, 'Qty approval')
+    if (!qty.ok) return fail(qty.error)
+    map.set(sku, { aksi, alasan, qty: qty.qty })
   }
 
   const { data: rows, error: readError } = await admin
@@ -231,7 +243,7 @@ export async function putuskanPengajuanBatch(
   for (const [sku, k] of map) {
     const r =
       k.aksi === 'setuju'
-        ? await setujuiPengajuan(admin, { batchId: input.batchId, sku })
+        ? await setujuiPengajuan(admin, { batchId: input.batchId, sku, qty: k.qty })
         : await tolakPengajuan(admin, { batchId: input.batchId, sku, alasan: k.alasan, oleh: input.oleh })
     if (!r.ok) return fail(r.error, r.status)
     hasil.push({ sku, status: k.aksi === 'setuju' ? 'DISETUJUI' : 'DITOLAK' })
@@ -242,25 +254,18 @@ export async function putuskanPengajuanBatch(
 
 export async function terimaPengajuan(
   admin: SupabaseClient,
-  input: { batchId: string; sku: string; idLokasi: string },
+  input: { batchId: string; sku: string; idLokasi: string; qty?: number },
 ): Promise<PutusanResult> {
   const fail = (error: string, status = 400): PutusanResult => ({ ok: false, error, status })
-  const { data: row } = await admin
-    .from('pengajuan')
-    .select('status, id_lokasi')
-    .eq('batch_id', input.batchId)
-    .eq('sku', input.sku)
-    .single()
-  if (!row) return fail('Pengajuan tidak ditemukan', 404)
-  const item = row as { status: string; id_lokasi: string }
-  if (item.id_lokasi !== input.idLokasi) return fail('Forbidden', 403)
-  if (item.status !== 'DIKIRIM') return fail('Hanya yang DIKIRIM bisa diterima')
-  const { error } = await admin
-    .from('pengajuan')
-    .update({ status: 'DITERIMA' })
-    .eq('batch_id', input.batchId)
-    .eq('sku', input.sku)
-  if (error) return fail(error.message, 500)
+  const qty = qtyOpsional(input.qty, 'Qty terima')
+  if (!qty.ok) return fail(qty.error)
+  const { error } = await admin.rpc('terima_pengajuan', {
+    p_batch_id: input.batchId,
+    p_sku: input.sku,
+    p_id_lokasi: input.idLokasi,
+    p_qty: qty.qty ?? null,
+  })
+  if (error) return fail(error.message)
   return { ok: true, batchId: input.batchId, sku: input.sku }
 }
 

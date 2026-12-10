@@ -16,9 +16,10 @@ export type RincianIn = {
   addons: AddonIn[]
   inventory: InventoryIn[]
   hpp_overrides?: HppOverrideIn[]
-  // Rute B: komponen pilihan user untuk grup alternatif (HEWAN-*, NGEMIX).
-  // Kosong/absen = komposisi default (Betina / Ngemix Telur).
+  // Rute B: komponen pilihan user untuk grup alternatif yang tersisa (NGEMIX).
   pilihan_komponen?: string[]
+  // Jenis hewan (Betina/Jantan); kosong = pakai jenis dari paket.
+  jenis_hewan?: string
   // Custom: daftar komponen eksplisit pengganti komposisi paket + jumlah porsi.
   // Non-empty = mode custom penuh (abaikan hpp_overrides/pilihan_komponen).
   komponen_custom?: KomponenCustomIn[]
@@ -26,10 +27,16 @@ export type RincianIn = {
   tipe_pembayaran: string
   metode_pembayaran: string
   diskon: number
-  // Jarak antar (km) dari input CSO; > 20 km menambah baris ongkir hewan otomatis.
+  // Jarak antar (km) dari input CSO; > 15 km menambah baris ongkir hewan otomatis.
   jarak_kirim_hewan?: number | null
+  // Nominal ongkir hewan manual; > 0 menimpa tarif master, kosong/0 = otomatis.
+  ongkir_nominal_hewan?: number | null
   // Jarak dekorasi (km); > 10 km menambah baris Ongkir Dekorasi (per km kelebihan).
   jarak_kirim_dekorasi?: number | null
+  // Olahan tambahan: id olahan kategori OLAHAN_TUMIS / OLAHAN_AYAM / OLAHAN_TELUR.
+  olahan_tumis?: string
+  olahan_ayam?: string
+  olahan_telur?: string
   // Closing pemilik order: sumber jumlah anak untuk resep basis ANAK.
   closing_id?: number | null
 }
@@ -62,6 +69,8 @@ export type LineComponent = {
   harga_satuan: number
   hpp_satuan: number
   hpp_components_id: string | null
+  // Snapshot variant for HEWAN; non-variant components use empty string.
+  jenis: string
 }
 
 // Hasil resolveRincian: rincian yang sudah divalidasi dari DB + total dihitung server.
@@ -82,6 +91,24 @@ export type RincianOk = {
   }
 
   olahanJeroan: {
+    id_olahan: string;
+    nama_olahan: string;
+    kategori: string
+  }
+
+  olahanTumis?: {
+    id_olahan: string;
+    nama_olahan: string;
+    kategori: string
+  }
+
+  olahanAyam?: {
+    id_olahan: string;
+    nama_olahan: string;
+    kategori: string
+  }
+
+  olahanTelur?: {
     id_olahan: string;
     nama_olahan: string;
     kategori: string

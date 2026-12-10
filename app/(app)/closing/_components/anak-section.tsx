@@ -58,10 +58,12 @@ export default function AnakSection({
                 Jenis kelamin <span className="text-brand">*</span>
               </span>
               <div
+                id={`anak-${i}-jekel`}
                 role="radiogroup"
+                tabIndex={-1}
                 aria-invalid={!!err(i, 'jenis_kelamin')}
                 aria-describedby={err(i, 'jenis_kelamin') ? `err-anak-${i}-jekel` : undefined}
-                className="flex h-11 items-center gap-4"
+                className="flex h-11 items-center gap-4 outline-none"
               >
                 {JENIS_KELAMIN.map((jk) => (
                   <label key={jk} className="flex items-center gap-2 text-[15px]">

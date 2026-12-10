@@ -10,8 +10,12 @@ import AnakSection from '../_components/anak-section'
 import type { BomPaket, OlahanOpt, PaketOpt } from '../_components/order-sections'
 import type { AlternatifOpt, HargaJualGridRow, HppKomponenOpt, HppPaket, HppPriceView } from '@/lib/hpp-types'
 import {
+  EMAIL_MAX,
   JENIS_CUSTOMER,
+  isEmailValid,
   isNoHpValid,
+  waktuIsoWIB,
+  waktuTibaIso,
   type KemitraanOpt,
   type SumberInformasiOpt,
 } from '@/lib/closing'
@@ -215,15 +219,22 @@ export default function FormClosingBaru({
                   {fieldErrors.nama && <p id="err-nama" className="text-sm text-red-600">{fieldErrors.nama}</p>}
                 </div>
                 <div className="grid gap-1.5">
-                  <Label htmlFor="email">Email (opsional)</Label>
+                  <Label htmlFor="email">
+                    Email <span className="text-brand">*</span>
+                  </Label>
                   <Input
                     id="email"
                     type="email"
+                    required
                     autoComplete="email"
+                    maxLength={EMAIL_MAX}
                     value={email}
-                    onChange={(e) => setEmail(e.target.value)}
+                    aria-invalid={!!fieldErrors.email}
+                    aria-describedby={fieldErrors.email ? 'err-email' : undefined}
+                    onChange={(e) => { setEmail(e.target.value); clearErr('email') }}
                     className="h-11 text-[15px] focus-visible:ring-2 focus-visible:ring-emas focus-visible:outline-none"
                   />
+                  {fieldErrors.email && <p id="err-email" className="text-sm text-red-600">{fieldErrors.email}</p>}
                 </div>
                 <div className="grid gap-1.5">
                   <Label htmlFor="nohp">
@@ -399,10 +410,10 @@ export default function FormClosingBaru({
       gridHarga={gridHarga}
       hppPrice={hppPrice}
       initial={{
-        paketId: '', qty: 1, dagingId: '', jeroanId: '', addonQty: {}, invRows: [], pilihan: {},
+        paketId: '', qty: 1, dagingId: '', jeroanId: '', tumisId: '', ayamId: '', telurId: '', addonQty: {}, invRows: [], pilihan: {}, jenisHewan: '',
         komponenCustom: [], porsiCustom: 1,
         tipe: 'TUNAI', metode: METODE_PEMBAYARAN[0], diskon: 0,
-        waktuKirim: '', waktuTiba: '', jarakKirimHewan: '', jarakKirimDekorasi: '', tanggalTransaksi: '', tanggalPenyembelihan: '',
+        waktuKirim: '', waktuTiba: '', jarakKirimHewan: '', hargaKirimHewan: 0, jarakKirimDekorasi: '', tanggalTransaksi: '', tanggalPenyembelihan: '',
       }}
       showTanggal
       draftPrefix={DRAFT}
@@ -413,6 +424,8 @@ export default function FormClosingBaru({
         if (!lokasiAktif) e.kota = 'Pilih cabang tujuan order'
         if (!noHp.trim()) e.no_hp = 'No HP wajib diisi'
         else if (!isNoHpValid(noHp.trim())) e.no_hp = 'No HP diawali 08 dan minimal 10 angka'
+        if (!email.trim()) e.email = 'Email wajib diisi'
+        else if (!isEmailValid(email.trim())) e.email = 'Format email tidak valid (maks. 40 karakter)'
         if (!(JENIS_CUSTOMER as readonly string[]).includes(jenisCustomer)) {
           e.jenis_customer = 'Pilih jenis customer'
         }
@@ -451,21 +464,26 @@ export default function FormClosingBaru({
               qty: v.qty,
               olahan_daging: v.dagingId,
               olahan_jeroan: v.jeroanId,
+              olahan_tumis: v.tumisId,
+              olahan_ayam: v.ayamId,
+              olahan_telur: v.telurId,
               addons: Object.entries(v.addonQty).map(([id_paket, q]) => ({ id_paket, qty: q })),
               inventory: v.invRows.map((r) => ({ sku: r.sku, qty: r.qty, harga: Number(r.harga) || 0 })),
               pilihan_komponen: Object.values(v.pilihan),
+              jenis_hewan: v.jenisHewan,
               komponen_custom: v.komponenCustom,
               porsi_custom: v.porsiCustom,
               metode_pembayaran: v.metode,
               tipe_pembayaran: v.tipe,
               diskon: Number(v.diskon) || 0,
               jarak_kirim_hewan: v.jarakKirimHewan.trim() === '' ? null : Number(v.jarakKirimHewan),
+              ongkir_nominal_hewan: v.hargaKirimHewan > 0 ? v.hargaKirimHewan : null,
               jarak_kirim_dekorasi:
                 v.jarakKirimDekorasi.trim() === '' ? null : Number(v.jarakKirimDekorasi),
               tanggal_transaksi: new Date(v.tanggalTransaksi).toISOString(),
               waktu_penyembelihan: v.tanggalPenyembelihan ? new Date(`${v.tanggalPenyembelihan}T12:00:00+07:00`).toISOString() : null,
-              waktu_kirim: new Date(v.waktuKirim).toISOString(),
-              waktu_tiba: new Date(v.waktuTiba).toISOString(),
+              waktu_kirim: waktuIsoWIB(v.waktuKirim),
+              waktu_tiba: waktuTibaIso(v.waktuKirim, v.waktuTiba),
             },
           }),
         })

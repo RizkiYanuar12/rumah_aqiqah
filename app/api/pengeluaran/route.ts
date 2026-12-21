@@ -19,7 +19,7 @@ function bad(msg: string, status = 400) {
 async function loadRow(admin: ReturnType<typeof createAdminClient>, id: string) {
   return admin
     .from('pengeluaran_operasional_cabang')
-    .select('id_expense,id_lokasi,coa_id,amount,description,tanggal_pengeluaran,created_by,id_po,id_po_masak,id_po_fotografer,id_po_dekorasi,jurnal_sync_status,jurnal_id')
+    .select('id_expense,id_lokasi,coa_id,amount,description,tanggal_pengeluaran,created_by,id_po,id_po_masak,id_po_lainnya,jurnal_sync_status,jurnal_id')
     .eq('id_expense', id)
     .maybeSingle()
 }
@@ -94,9 +94,9 @@ export async function PATCH(req: Request) {
   const admin = createAdminClient()
   const { data: row, error: eGet } = await loadRow(admin, id)
   if (eGet && !missingSyncColumn(eGet.message)) return bad(eGet.message, 500)
-  const row2 = row ?? (await admin.from('pengeluaran_operasional_cabang').select('id_expense,id_lokasi,coa_id,amount,description,tanggal_pengeluaran,created_by,id_po,id_po_masak,id_po_fotografer,id_po_dekorasi').eq('id_expense', id).maybeSingle()).data
+  const row2 = row ?? (await admin.from('pengeluaran_operasional_cabang').select('id_expense,id_lokasi,coa_id,amount,description,tanggal_pengeluaran,created_by,id_po,id_po_masak,id_po_lainnya').eq('id_expense', id).maybeSingle()).data
   if (!row2) return bad('Pengeluaran tidak ditemukan', 404)
-  if (row2.id_po || row2.id_po_masak || row2.id_po_fotografer || row2.id_po_dekorasi) {
+  if (row2.id_po || row2.id_po_masak || row2.id_po_lainnya) {
     return bad('Pengeluaran dari PO hanya bisa diubah lewat halaman PO')
   }
   if (!bolehKelolaManual(auth, row2)) return bad('Tidak punya akses ke pengeluaran ini', 403)
@@ -135,10 +135,10 @@ export async function DELETE(req: Request) {
 
   const admin = createAdminClient()
   const { data: row, error: eGet } = await loadRow(admin, id)
-  const row2 = row ?? (eGet && missingSyncColumn(eGet.message) ? (await admin.from('pengeluaran_operasional_cabang').select('id_expense,id_lokasi,coa_id,amount,description,tanggal_pengeluaran,created_by,id_po,id_po_masak,id_po_fotografer,id_po_dekorasi').eq('id_expense', id).maybeSingle()).data : null)
+  const row2 = row ?? (eGet && missingSyncColumn(eGet.message) ? (await admin.from('pengeluaran_operasional_cabang').select('id_expense,id_lokasi,coa_id,amount,description,tanggal_pengeluaran,created_by,id_po,id_po_masak,id_po_lainnya').eq('id_expense', id).maybeSingle()).data : null)
   if (eGet && !row2) return bad(eGet.message, 500)
   if (!row2) return bad('Pengeluaran tidak ditemukan', 404)
-  if (row2.id_po || row2.id_po_masak || row2.id_po_fotografer || row2.id_po_dekorasi) {
+  if (row2.id_po || row2.id_po_masak || row2.id_po_lainnya) {
     return bad('Pengeluaran dari PO hanya bisa diubah lewat halaman PO')
   }
   if (!bolehKelolaManual(auth, row2)) return bad('Tidak punya akses ke pengeluaran ini', 403)

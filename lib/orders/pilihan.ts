@@ -3,7 +3,8 @@
 // Qty dipertahankan; pilihan yang sama dengan default = no-op.
 // Semua pelanggaran → error generik (input dari client).
 
-export type KomposisiRow = { hpp_components_id: string; qty: number }
+// jenis/tipe opsional: hanya diisi baris custom (varian per baris).
+export type KomposisiRow = { hpp_components_id: string; qty: number; jenis?: string; tipe?: string }
 
 export function terapkanPilihan(
   komposisi: KomposisiRow[],

@@ -1,9 +1,9 @@
 import type { HargaJualGridRow, HppKomponenOpt, HppPriceView } from '@/lib/hpp-types'
+import { kategoriHargaPerUnit } from '@/lib/hpp-types'
 
 export type GridRow = HargaJualGridRow
 
 export const normKategori = (k: string) => k.toUpperCase().replace(/[^A-Z]/g, '')
-export const KATEGORI_UNIT = new Set(['ONGKIR', 'DEKORASI', 'FOTOGRAFER'])
 export const kunciVarian = (jenis: string, tipe: string) => `${jenis}|${tipe}`
 export const kunciHppVarian = (id: string, jenis: string, tipe: string) => `${id}|${jenis}|${tipe}`
 export const keyBaris = (r: GridRow) =>
@@ -82,7 +82,7 @@ export function komponenTanpaHarga(g: {
   hpp?: HppPriceView
   hppBerikut?: HppPriceView
 }): boolean {
-  if (KATEGORI_UNIT.has(normKategori(g.k.kategori))) {
+  if (kategoriHargaPerUnit(g.k.kategori)) {
     return (g.hpp?.harga_jual ?? g.hppBerikut?.harga_jual ?? null) == null
   }
   return g.baris.length === 0

@@ -24,11 +24,14 @@ import {
 } from './order-sections'
 import { METODE_PEMBAYARAN } from '@/lib/orders/status'
 import {
+  adalahJenisKambing,
   adalahOngkirHewan,
+  kategoriBisnisKomponen,
   hargaOngkirHewan,
   tanggalAcuan,
   hitungHargaJualKomponen,
   jarakKenaOngkir,
+  jenisKambingEfektif,
   kmKelebihanDekorasi,
   normKategori,
   pilihHargaHpp,
@@ -43,7 +46,8 @@ import { useDraftState } from '@/hooks/use-draft'
 import { terapkanPilihan } from '@/lib/orders/pilihan'
 import { fmtRp } from '@/lib/utils/format'
 
-export type KomponenCustomValue = { hpp_components_id: string; qty: number }
+// jenis/tipe = varian per baris; kosong berarti ikut varian level order.
+export type KomponenCustomValue = { hpp_components_id: string; qty: number; jenis?: string; tipe?: string }
 
 export type OrderFormValues = {
   paketId: string
@@ -65,7 +69,7 @@ export type OrderFormValues = {
   tipe: 'TUNAI' | 'CICILAN'
   metode: string
   diskon: number
-  waktuKirim: string
+  jadwalKirim: string
   waktuTiba: string
   jarakKirimHewan: string
   hargaKirimHewan: number
@@ -230,7 +234,7 @@ export default function OrderForm({
   const [tipe, setTipe] = useDraftState<'TUNAI' | 'CICILAN'>(d('tipe'), initial.tipe)
   const [metode, setMetode] = useDraftState(d('metode'), initial.metode || METODE_PEMBAYARAN[0])
   const [diskon, setDiskon] = useDraftState(d('diskon'), initial.diskon)
-  const [waktuKirim, setWaktuKirim] = useDraftState(d('waktuKirim'), initial.waktuKirim)
+  const [jadwalKirim, setJadwalKirim] = useDraftState(d('waktuKirim'), initial.jadwalKirim)
   const [waktuTiba, setWaktuTiba] = useDraftState(d('waktuTiba'), initial.waktuTiba)
   const [jarakKirimHewan, setJarakKirimHewan] = useDraftState(d('jarakKirimHewan'), initial.jarakKirimHewan)
   const [hargaKirimHewan, setHargaKirimHewan] = useDraftState(d('hargaKirimHewan'), initial.hargaKirimHewan)
@@ -243,11 +247,7 @@ export default function OrderForm({
     d('tanggalPenyembelihan'),
     initial.tanggalPenyembelihan ?? '',
   )
-  // Edit order yang jaraknya sudah >15 km: popup langsung terbuka saat halaman dimuat.
-  const [ongkirOpen, setOngkirOpen] = useState(
-    !(readOnlyOrder || bayarEditable) &&
-      jarakKenaOngkir(Number(String(initial.jarakKirimHewan).replace(',', '.'))),
-  )
+  const [ongkirOpen, setOngkirOpen] = useState(false)
   const [ongkirInput, setOngkirInput] = useState(
     initial.hargaKirimHewan > 0 ? String(initial.hargaKirimHewan) : '',
   )
@@ -307,7 +307,40 @@ export default function OrderForm({
       ),
     ].sort()
   }, [komponenMaster, gridHarga])
-  const jenisHewanEfektif = chosen?.jenis ? rapiJenis(chosen.jenis) : jenisHewan
+  // Tipe varian yang benar-benar punya baris harga jual di grid cabang ini.
+  const tipeOpsi = useMemo(
+    () => [...new Set(gridHarga.map((r) => String(r.tipe ?? '').trim()).filter(Boolean))].sort(),
+    [gridHarga],
+  )
+  // Opsi tambah varian di dialog custom: "Hewan · Betina A" dst.
+  // Komponen unit & Nasi Box tanpa varian (Nasi Box memakai porsi).
+  const varianOpsi = useMemo(() => {
+    const jenisList = jenisHewanOptions.length ? jenisHewanOptions : ['']
+    const tipeList = tipeOpsi.length ? tipeOpsi : ['']
+    const hasil: { kategori: string; label: string; value: string }[] = []
+    for (const k of komponenMaster) {
+      const kat = normKategori(k.kategori)
+      if (kat === 'HEWAN') {
+        for (const j of jenisList)
+          for (const t of tipeList)
+            hasil.push({
+              kategori: k.kategori,
+              label: [j, t].filter(Boolean).join(' ') || k.nama_komponen,
+              value: `${k.id}|${j}|${t}`,
+            })
+      } else if (kat === 'MASAKAN') {
+        for (const t of tipeList)
+          hasil.push({ kategori: k.kategori, label: t || k.nama_komponen, value: `${k.id}||${t}` })
+      } else {
+        hasil.push({ kategori: k.kategori, label: k.nama_komponen, value: k.id })
+      }
+    }
+    return hasil
+  }, [komponenMaster, jenisHewanOptions, tipeOpsi])
+  // 'baby boy'/'baby girl' adalah label anak, bukan jenis kambing.
+  // Paket tanpa jenis (mis. Prasmanan Tipe C) memakai opsi pertama yang tersedia.
+  const jenisHewanEfektif = jenisKambingEfektif(chosen?.jenis, jenisHewan || jenisHewanOptions[0])
+  const tipeEfektif = chosen?.tipe || tipeOpsi[0] || ''
   const hppRows = useMemo(
     () => hpp?.find((h) => h.id_paket === paketId)?.rows ?? [],
     [hpp, paketId],
@@ -386,7 +419,7 @@ export default function OrderForm({
       const kategori = komponenById.get(baru)?.kategori ?? ''
       const hpp =
         normKategori(kategori) === 'HEWAN'
-          ? pilihHargaHpp(hppPrice, baru, tanggalHarga, jenisHewanEfektif, chosen?.tipe ?? '')
+          ? pilihHargaHpp(hppPrice, baru, tanggalHarga, jenisHewanEfektif, tipeEfektif)
           : baru === r.hpp_components_id
             ? r.hpp_satuan
             : pilihHargaHpp(hppPrice, baru, tanggalHarga)
@@ -398,15 +431,15 @@ export default function OrderForm({
         hpp_satuan: hpp,
       }
     })
-  }, [hppRows, pilihanAktif, alternatif, hppPrice, tanggalHarga, komponenById, jenisHewanEfektif, chosen])
-  const hitungCustom = (id: string, porsi: number) => {
+  }, [hppRows, pilihanAktif, alternatif, hppPrice, tanggalHarga, komponenById, jenisHewanEfektif, tipeEfektif])
+  const hitungCustom = (id: string, porsi: number, jenis = '', tipe = '') => {
     const k = komponenById.get(id)
     if (!k) return { ok: false as const, harga: 0, error: 'Komponen tidak ditemukan' }
     const hasil = hitungHargaJualKomponen({
       hpp_components_id: id,
       kategori: k.kategori,
-      jenis: normKategori(k.kategori) === 'HEWAN' ? jenisHewanEfektif : '',
-      tipe: chosen?.tipe ?? '',
+      jenis: normKategori(k.kategori) === 'HEWAN' ? jenis || jenisHewanEfektif : '',
+      tipe: tipe || tipeEfektif,
       porsi: Math.max(1, Math.floor(porsi) || 1),
       hargaKomponen: hppPrice,
       grid: gridHarga,
@@ -418,11 +451,13 @@ export default function OrderForm({
   }
   const customAktif = komponenCustom.length > 0
   const customLines = komponenCustom.map((c) => {
-    const h = hitungCustom(c.hpp_components_id, porsiCustom)
+    const h = hitungCustom(c.hpp_components_id, porsiCustom, c.jenis ?? '', c.tipe ?? '')
     return {
       id: c.hpp_components_id,
       nama: komponenById.get(c.hpp_components_id)?.nama_komponen ?? 'Komponen',
       qty: c.qty,
+      jenis: c.jenis ?? '',
+      tipe: c.tipe ?? '',
       harga: h.harga,
       ok: h.ok,
       error: h.error,
@@ -436,16 +471,18 @@ export default function OrderForm({
         qty: l.qty,
         hpp_satuan:
           normKategori(komponenById.get(l.id)?.kategori) === 'HEWAN'
-            ? pilihHargaHpp(hppPrice, l.id, tanggalHarga, jenisHewanEfektif, chosen?.tipe ?? '')
+            ? pilihHargaHpp(hppPrice, l.id, tanggalHarga, l.jenis || jenisHewanEfektif, l.tipe || tipeEfektif)
             : pilihHargaHpp(hppPrice, l.id, tanggalHarga),
         harga_satuan: l.harga,
+        jenis: l.jenis,
+        tipe: l.tipe,
       }))
     : []
 
   const jarakHewanAngka = Number(String(jarakKirimHewan).replace(',', '.'))
   const jarakHewanKm = Number.isFinite(jarakHewanAngka) ? jarakHewanAngka : 0
   const ongkirKomponen = komponenMaster.find(
-    (k) => normKategori(k.kategori) === 'ONGKIR' && adalahOngkirHewan(k.nama_komponen),
+    (k) => kategoriBisnisKomponen(k.kategori, k.nama_komponen) === 'ONGKIR' && adalahOngkirHewan(k.nama_komponen),
   )
   const ongkirHarga = ongkirKomponen ? pilihHargaJualUnit(hppPrice, ongkirKomponen.id, tanggalHarga) : 0
   const ongkirSudahAda = customAktif
@@ -458,10 +495,10 @@ export default function OrderForm({
   const jarakDekorasiKm = Number.isFinite(jarakDekorasiAngka) ? jarakDekorasiAngka : 0
   const kelebihanDekorasiKm = kmKelebihanDekorasi(jarakDekorasiKm)
   const dekorasiAda = customAktif
-    ? komponenCustom.some((c) => normKategori(komponenById.get(c.hpp_components_id)?.kategori) === 'DEKORASI')
-    : hppRows.some((r) => normKategori(komponenById.get(r.hpp_components_id)?.kategori) === 'DEKORASI')
+    ? komponenCustom.some((c) => kategoriBisnisKomponen(komponenById.get(c.hpp_components_id)?.kategori, komponenById.get(c.hpp_components_id)?.nama_komponen) === 'DEKORASI')
+    : hppRows.some((r) => kategoriBisnisKomponen(komponenById.get(r.hpp_components_id)?.kategori, komponenById.get(r.hpp_components_id)?.nama_komponen) === 'DEKORASI')
   const ongkirDekorasiKomponen = komponenMaster.find(
-    (k) => normKategori(k.kategori) === 'ONGKIR' && k.nama_komponen === 'Ongkir Dekorasi',
+    (k) => kategoriBisnisKomponen(k.kategori, k.nama_komponen) === 'ONGKIR' && k.nama_komponen === 'Ongkir Dekorasi',
   )
   const ongkirDekorasiHarga = ongkirDekorasiKomponen
     ? pilihHargaJualUnit(hppPrice, ongkirDekorasiKomponen.id, tanggalHarga)
@@ -517,6 +554,8 @@ export default function OrderForm({
   const dagingNama = daging.find((o) => o.id_olahan === dagingId)?.nama_olahan
   const jeroanNama = jeroan.find((o) => o.id_olahan === jeroanId)?.nama_olahan
   const tumisNama = olahan.find((o) => o.id_olahan === tumisId)?.nama_olahan
+  const ayamNama = ayam.find((o) => o.id_olahan === ayamId)?.nama_olahan
+  const telurNama = telur.find((o) => o.id_olahan === telurId)?.nama_olahan
   const addonCount = Object.values(addonQty).reduce((s, n) => s + n, 0)
   const invCount = invRows.reduce((s, r) => s + r.qty, 0)
   const stepDone: Record<StepKey, boolean> = {
@@ -527,7 +566,7 @@ export default function OrderForm({
     ),
     addon: addonCount > 0,
     inventory: invCount > 0,
-    bayar: Boolean(metode && waktuKirim && waktuTiba && (!showTanggal || tanggalTransaksi)),
+    bayar: Boolean(metode && jadwalKirim && waktuTiba && (!showTanggal || tanggalTransaksi)),
   }
 
   useEffect(() => {
@@ -574,7 +613,7 @@ export default function OrderForm({
       tipe,
       metode,
       diskon,
-      waktuKirim,
+      jadwalKirim,
       waktuTiba,
       jarakKirimHewan,
       hargaKirimHewan,
@@ -593,14 +632,17 @@ export default function OrderForm({
     if (tumisEligible && !tumisId) e.tumis = 'Pilih tumis'
     if (ayamWajib && !ayamId) e.ayam = 'Pilih olahan ayam'
     if (telurWajib && !telurId) e.telur = 'Pilih olahan telur'
-    if (!waktuKirim) e.kirim = 'Isi jadwal kirim'
-    else if (minKirim && waktuKirim < minKirim) e.kirim = 'Jadwal kirim harus setelah sekarang'
+    if (!jadwalKirim) e.kirim = 'Isi jadwal kirim'
+    else if (minKirim && jadwalKirim < minKirim) e.kirim = 'Jadwal kirim harus setelah sekarang'
     if (!waktuTiba) e.tiba = 'Isi jadwal tiba'
-    else if (waktuKirim.length >= 16 && waktuTiba < waktuKirim.slice(11, 16)) {
+    else if (jadwalKirim.length >= 16 && waktuTiba < jadwalKirim.slice(11, 16)) {
       e.tiba = 'Jadwal tiba tidak boleh sebelum jadwal kirim'
     }
     if (tanggalPenyembelihan && minPenyembelihan && tanggalPenyembelihan < minPenyembelihan) {
       e.penyembelihan = 'Tanggal penyembelihan tidak boleh sebelum hari ini'
+    }
+    if (tanggalPenyembelihan && jadwalKirim && jadwalKirim.slice(0, 10) < tanggalPenyembelihan) {
+      e.kirim = 'Tanggal kirim tidak boleh sebelum tanggal penyembelihan'
     }
     if (jarakKirimHewan.trim() && (!Number.isFinite(jarakHewanAngka) || jarakHewanAngka < 0)) {
       e.jarak = 'Jarak kirim hewan tidak valid'
@@ -817,12 +859,17 @@ export default function OrderForm({
               }}
               jenisHewan={jenisHewanEfektif}
               onJenisHewan={setJenisHewan}
-              jenisHewanOptions={chosen?.jenis ? [] : jenisHewanOptions}
+              jenisHewanOptions={adalahJenisKambing(chosen?.jenis) ? [] : jenisHewanOptions}
               custom={{
                 aktif: customAktif,
                 porsi: porsiCustom,
                 lines: customLines,
                 semua: komponenMaster.map((k) => ({ id: k.id, nama: k.nama_komponen, kategori: k.kategori })),
+                varianOpsi,
+                tipeOpsi,
+                jenisOpsi: jenisHewanOptions,
+                tipeDefault: tipeEfektif,
+                jenisDefault: jenisHewanEfektif,
                 hitung: hitungCustom,
                 onSimpan: (lines, porsi) => {
                   setKomponenCustom(lines)
@@ -925,9 +972,9 @@ export default function OrderForm({
               onTipe={setTipe}
               diskon={diskon}
               onDiskon={setDiskon}
-              waktuKirim={waktuKirim}
-              onWaktu={(v) => {
-                setWaktuKirim(v)
+              jadwalKirim={jadwalKirim}
+              onJadwalKirim={(v) => {
+                setJadwalKirim(v)
                 clearErr('kirim')
               }}
               metode={metode}
@@ -1000,6 +1047,8 @@ export default function OrderForm({
             dagingNama={dagingNama}
             jeroanNama={jeroanNama}
             tumisNama={tumisNama}
+            ayamNama={ayamNama}
+            telurNama={telurNama}
             addonLines={totals.addonLines}
             invLines={totals.invLines}
             base={totals.base}
@@ -1013,7 +1062,7 @@ export default function OrderForm({
             total={totals.total}
             tipe={tipe}
             metode={metode}
-            waktuKirim={waktuKirim}
+            jadwalKirim={jadwalKirim}
             waktuTiba={waktuTiba}
             error={error}
             saving={saving}
@@ -1075,6 +1124,8 @@ export default function OrderForm({
                 dagingNama={dagingNama}
                 jeroanNama={jeroanNama}
                 tumisNama={tumisNama}
+                ayamNama={ayamNama}
+                telurNama={telurNama}
                 addonLines={totals.addonLines}
                 invLines={totals.invLines}
                 base={totals.base}
@@ -1088,7 +1139,7 @@ export default function OrderForm({
                 total={totals.total}
                 tipe={tipe}
                 metode={metode}
-                waktuKirim={waktuKirim}
+                jadwalKirim={jadwalKirim}
                 waktuTiba={waktuTiba}
                 error={error}
                 saving={saving}

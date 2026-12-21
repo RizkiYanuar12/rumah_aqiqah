@@ -26,10 +26,12 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: 'ID pesanan tidak valid' }, { status: 400 })
   }
 
+  const konfirmasiBayar = body?.konfirmasi_bayar === true
+
   const admin = createAdminClient()
   let q = admin
     .from('orders')
-    .select('id_pesanan,status,closer_id,id_lokasi')
+    .select('id_pesanan,status,closer_id,id_lokasi,stok_dilepas_at')
     .in('id_pesanan', ids)
   if (auth.role === 'seo') q = q.eq('closer_id', auth.userId)
   else q = q.eq('id_lokasi', auth.idLokasi)
@@ -38,20 +40,32 @@ export async function POST(req: Request) {
   if (eOrder) return NextResponse.json({ error: eOrder.message }, { status: 500 })
 
   const byId = new Map(
-    ((orders ?? []) as { id_pesanan: number; status: string }[]).map((o) => [o.id_pesanan, o]),
+    ((orders ?? []) as { id_pesanan: number; status: string; stok_dilepas_at: string | null }[]).map(
+      (o) => [o.id_pesanan, o],
+    ),
   )
   if (byId.size !== ids.length) {
     return NextResponse.json({ error: 'Ada pesanan di luar hak akses Anda' }, { status: 403 })
   }
 
-  const tagihan = await tagihanBatch(admin, ids)
-  const tidakLolos = ids.filter((id) => {
+  const terkunci = ids.filter((id) => {
     const o = byId.get(id)
-    return o?.status === 'SELESAI' || (tagihan[String(id)]?.statusBayar ?? 'BELUM_BAYAR') !== 'BELUM_BAYAR'
+    return o?.status === 'SELESAI' || o?.stok_dilepas_at != null
   })
-  if (tidakLolos.length) {
+  if (terkunci.length) {
     return NextResponse.json(
-      { error: 'Hanya pesanan belum bayar (kecuali SELESAI) yang bisa dihapus' },
+      { error: 'Pesanan selesai atau yang stoknya sudah keluar tidak bisa dihapus' },
+      { status: 409 },
+    )
+  }
+
+  const tagihan = await tagihanBatch(admin, ids)
+  const berbayar = ids.filter(
+    (id) => (tagihan[String(id)]?.statusBayar ?? 'BELUM_BAYAR') !== 'BELUM_BAYAR',
+  )
+  if (berbayar.length && !konfirmasiBayar) {
+    return NextResponse.json(
+      { error: 'PERLU_KONFIRMASI_LUNAS', ids: berbayar },
       { status: 409 },
     )
   }
@@ -73,7 +87,10 @@ export async function POST(req: Request) {
     }
   }
 
-  const { data, error } = await admin.rpc('hapus_order_batch', { p_order_ids: ids })
+  const { data, error } = await admin.rpc('hapus_order_batch', {
+    p_order_ids: ids,
+    p_konfirmasi_bayar: konfirmasiBayar,
+  })
   if (error) return NextResponse.json({ error: error.message }, { status: 500 })
 
   return NextResponse.json(data ?? { ok: true, deleted: ids.length })

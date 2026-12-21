@@ -20,6 +20,8 @@ export async function POST(req: Request) {
     id_paket: body?.id_paket,
     hpp_components_id: body?.hpp_components_id,
     qty: Number(body?.qty),
+    jenis: body?.jenis,
+    tipe: body?.tipe,
   })
   if (!r.ok) return NextResponse.json({ error: r.error }, { status: r.status })
   return NextResponse.json({ ok: true })
@@ -32,6 +34,7 @@ export async function PATCH(req: Request) {
 
   const body = await req.json().catch(() => null)
   const r = await updateHppKomposisiQty(createAdminClient(), {
+    id: body?.id,
     id_paket: body?.id_paket,
     hpp_components_id: body?.hpp_components_id,
     qty: Number(body?.qty),
@@ -47,6 +50,7 @@ export async function DELETE(req: Request) {
 
   const body = await req.json().catch(() => null)
   const r = await deleteHppKomposisi(createAdminClient(), {
+    id: body?.id,
     id_paket: body?.id_paket,
     hpp_components_id: body?.hpp_components_id,
   })

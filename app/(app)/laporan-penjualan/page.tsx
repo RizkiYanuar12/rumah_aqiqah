@@ -1,3 +1,4 @@
+import { redirect } from 'next/navigation'
 import { requireRole } from '@/lib/auth/auth'
 import { gabungBarisAddonLama } from '@/lib/laporan'
 import { createAdminClient } from '@/lib/supabase/admin'
@@ -11,9 +12,23 @@ import LaporanBranch, {
 } from './laporan-branch'
 
 export default async function BranchOperationPage() {
-  const { userId, role } = await requireRole(['branch_manager', 'branch_operation', 'finance'])
+  const { userId, role, idLokasi } = await requireRole(['branch_manager', 'branch_operation', 'finance'])
+  if (role === 'branch_manager' && !idLokasi) redirect('/forbidden')
+  const scopeLokasi = role === 'branch_manager' ? idLokasi : undefined
 
   const admin = createAdminClient()
+  const detailQ = admin.from('v_branch_operasi_detail').select('*')
+  const expenseQ = admin
+    .from('pengeluaran_operasional_cabang')
+    .select('id_lokasi,coa_id,tanggal_pengeluaran,amount')
+  const lokasiQ = admin.from('lokasi').select('id_lokasi,nama')
+  const orderQ = admin.from('orders').select('id_pesanan,status,tanggal_transaksi,id_lokasi')
+  if (scopeLokasi) {
+    detailQ.eq('id_lokasi', scopeLokasi)
+    expenseQ.eq('id_lokasi', scopeLokasi)
+    lokasiQ.eq('id_lokasi', scopeLokasi)
+    orderQ.eq('id_lokasi', scopeLokasi)
+  }
   const [
     { data, error },
     { data: expenses },
@@ -24,16 +39,11 @@ export default async function BranchOperationPage() {
     { data: coa },
     { data: kasMasuk },
   ] = await Promise.all([
-    admin
-      .from('v_branch_operasi_detail')
-      .select('*')
-      .order('tanggal_transaksi', { ascending: false }),
-    admin
-      .from('pengeluaran_operasional_cabang')
-      .select('id_lokasi,coa_id,tanggal_pengeluaran,amount'),
-    admin.from('lokasi').select('id_lokasi,nama').order('nama'),
+    detailQ.order('tanggal_transaksi', { ascending: false }),
+    expenseQ,
+    lokasiQ.order('nama'),
     admin.auth.admin.listUsers({ page: 1, perPage: 1000 }),
-    admin.from('orders').select('id_pesanan,status,tanggal_transaksi,id_lokasi'),
+    orderQ,
     admin
       .from('order_lines')
       .select('order_id,nama_item,qty,harga_satuan')
@@ -87,6 +97,10 @@ export default async function BranchOperationPage() {
     ]),
   ) as Record<string, string | null>
 
+  const kasMasukScoped = scopeLokasi
+    ? ((kasMasuk ?? []) as PembayaranKasRow[]).filter((p) => lokasiOrder[p.order_id] === scopeLokasi)
+    : ((kasMasuk ?? []) as PembayaranKasRow[])
+
   const paketRows: PaketRow[] = (
     (paketLines ?? []) as {
       order_id: number
@@ -116,10 +130,11 @@ export default async function BranchOperationPage() {
       error={error?.message ?? null}
       namaUser={users.get(userId)?.nama ?? 'Pengguna'}
       role={role}
+      lokasiTerikat={scopeLokasi}
       statusMap={statusMap}
       paketRows={paketRows}
       coa={(coa ?? []) as CoaOpt[]}
-      kasMasuk={(kasMasuk ?? []) as PembayaranKasRow[]}
+      kasMasuk={kasMasukScoped}
       lokasiOrder={lokasiOrder}
     />
   )

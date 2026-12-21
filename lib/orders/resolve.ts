@@ -2,10 +2,10 @@ import 'server-only'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { TIPE_BAYAR, METODE_PEMBAYARAN } from './status'
 import { listAdditionalUpgrade } from './addons'
-import { adalahOngkirHewan, hargaOngkirHewan, hitungHargaJualKomponen, jarakKenaOngkir, kmKelebihanDekorasi, normKategori, pilihHargaHpp, pilihHargaHppKomponen, pilihHargaJualUnit, tanggalAcuan, type HppPriceRow } from '../hpp-types'
+import { adalahOngkirHewan, hargaOngkirHewan, hitungHargaJualKomponen, jarakKenaOngkir, jenisHewanTampilan, jenisKambingEfektif, kategoriBisnisKomponen, kategoriHargaPerUnit, kmKelebihanDekorasi, normKategori, pilihHargaHpp, pilihHargaHppKomponen, pilihHargaJualUnit, tanggalAcuan, type HppPriceRow } from '../hpp-types'
 import { mapHargaPaket } from '../harga-paket'
 import type { HargaJualGridRow } from '../hpp-types'
-import type { LineComponent, RincianIn, RincianOk } from './types'
+import type { AddonSnapshot, LineComponent, RincianIn, RincianOk } from './types'
 import { terapkanPilihan, type KomposisiRow } from './pilihan'
 
 // Validasi dari DB + hitung total di server. Satu sumber hitung untuk create & edit.
@@ -18,8 +18,9 @@ export async function resolveRincian(
   // yang sedang diedit. oldHeld menambahkan cadangan sendiri agar validasi hanya
   // memeriksa selisih perubahan.
   oldHeld?: Map<string, number>,
-  // Add-on lama yang sudah dinonaktifkan tetap boleh dipertahankan saat edit.
-  allowedAddonIds?: Set<string>,
+  // Snapshot add-on lama: tetap boleh dipertahankan saat edit walau master
+  // sudah dinonaktifkan atau dihapus permanen.
+  addonSnapshot?: Map<string, AddonSnapshot>,
   tanggalTransaksi?: string | Date,
 ): Promise<{ ok: true; r: RincianOk } | { ok: false; error: string }> {
   const bad = (error: string) => ({ ok: false as const, error })
@@ -40,13 +41,19 @@ export async function resolveRincian(
   }
 
   // Custom: daftar komponen eksplisit menggantikan komposisi paket.
-  const komponenCustom: { hpp_components_id: string; qty: number }[] = []
+  // ID sama boleh muncul lagi bila varian (jenis/tipe) berbeda.
+  const komponenCustom: { hpp_components_id: string; qty: number; jenis: string; tipe: string }[] = []
   for (const k of input.komponen_custom ?? []) {
     const id = String(k?.hpp_components_id ?? '').trim()
+    const jenis = String(k?.jenis ?? '').trim()
+    const tipe = String(k?.tipe ?? '').trim()
     if (!id) return bad('Komponen custom tidak valid')
+    if (jenis.length > 20 || tipe.length > 10) return bad('Varian komponen custom tidak valid')
     if (!Number.isInteger(k?.qty) || k.qty < 1) return bad('Qty komponen custom harus bilangan bulat ≥ 1')
-    if (komponenCustom.some((x) => x.hpp_components_id === id)) return bad('Komponen custom duplikat')
-    komponenCustom.push({ hpp_components_id: id, qty: k.qty })
+    if (komponenCustom.some((x) => x.hpp_components_id === id && x.jenis === jenis && x.tipe === tipe)) {
+      return bad('Komponen custom duplikat')
+    }
+    komponenCustom.push({ hpp_components_id: id, qty: k.qty, jenis, tipe })
   }
   const modeCustom = komponenCustom.length > 0
 
@@ -65,7 +72,8 @@ export async function resolveRincian(
   // Custom tidak butuh harga paket (total = Σ harga komponen).
   if (!modeCustom && hargaPaket == null) return bad('Harga paket belum diatur untuk cabang ini')
   const paketMaster = { ...paketRow, harga: hargaPaket ?? 0 }
-  const jenisHewan = String(input.jenis_hewan ?? paketRow.jenis ?? '').trim()
+  // 'baby boy'/'baby girl' adalah label anak, bukan jenis kambing.
+  const jenisHewan = jenisKambingEfektif(paketRow.jenis, input.jenis_hewan)
   const porsiCustom = input.porsi_custom ?? (Number(paketRow.porsi) || 0)
   if (modeCustom && (!Number.isInteger(porsiCustom) || porsiCustom < 1)) {
     return bad('Porsi custom harus bilangan bulat ≥ 1')
@@ -84,9 +92,9 @@ export async function resolveRincian(
   } else {
     const { data } = await admin
       .from('paket_hpp_komponen')
-      .select('hpp_components_id,qty')
+      .select('hpp_components_id,qty,jenis,tipe')
       .eq('id_paket', input.paket_id)
-    komposisiDb = (data ?? null) as { hpp_components_id: string; qty: number }[] | null
+    komposisiDb = (data ?? null) as KomposisiRow[] | null
   }
   const paketComponents: LineComponent[] = []
   const warnings: string[] = []
@@ -147,12 +155,19 @@ export async function resolveRincian(
       const m = master.find((x) => x.id === k.hpp_components_id)
       const qtyPerPaket = override.get(k.hpp_components_id) ?? Number(k.qty)
       const kategori = m?.kategori ?? 'LAINNYA'
-      const jenis = kategori === 'HEWAN' ? jenisHewan : ''
+      // Varian per baris (custom) menimpa varian level order; terakhir fallback master.
+      const jenis =
+        kategori === 'HEWAN'
+          ? String(k.jenis ?? '').trim() ||
+            jenisHewan ||
+            jenisHewanTampilan(paketRow.jenis, hargaKomponen as HppPriceRow[] | null, k.hpp_components_id)
+          : ''
+      const tipeBaris = String(k.tipe ?? '').trim() || tipe
       const namaTampil =
         kategori === 'HEWAN'
-          ? `Hewan ${jenisHewan} ${tipe}`.trim()
+          ? `Hewan ${jenis} ${tipeBaris}`.trim()
           : kategori === 'MASAKAN'
-            ? `Masak ${tipe}`.trim()
+            ? `Masak ${tipeBaris}`.trim()
             : (m?.nama_komponen ?? 'Komponen')
       paketComponents.push({
         nama_komponen: namaTampil,
@@ -166,10 +181,11 @@ export async function resolveRincian(
           tanggal,
           kategori,
           jenis,
-          tipe,
+          tipeBaris,
         ),
         hpp_components_id: k.hpp_components_id,
         jenis,
+        tipe: tipeBaris,
       })
     }
 
@@ -182,7 +198,7 @@ export async function resolveRincian(
         hpp_components_id: c.hpp_components_id ?? '',
         kategori: c.kategori_komponen,
         jenis: c.jenis ?? '',
-        tipe,
+        tipe: c.tipe || tipe,
         porsi: porsiPaket,
         hargaKomponen: hargaKomponen as HppPriceRow[] | null,
         grid,
@@ -192,7 +208,7 @@ export async function resolveRincian(
         c.harga_satuan = hasil.harga_satuan
         continue
       }
-      if (kategori === 'ONGKIR' || kategori === 'DEKORASI' || kategori === 'FOTOGRAFER') {
+      if (kategoriHargaPerUnit(kategori)) {
         warnings.push(`Harga jual ${c.nama_komponen} belum diset untuk cabang ini`)
         continue
       }
@@ -274,11 +290,11 @@ export async function resolveRincian(
   const butuhOngkirHewan =
     jarakKenaOngkir(jarakHewan) || (ongkirHewanManual != null && ongkirHewanManual > 0)
   const butuhOngkirDekorasi =
-    kelebihanDekorasi != null && paketComponents.some((c) => normKategori(c.kategori_komponen) === 'DEKORASI')
+    kelebihanDekorasi != null && paketComponents.some((c) => kategoriBisnisKomponen(c.kategori_komponen, c.nama_komponen) === 'DEKORASI')
   const sudahAdaOngkir = (nama: string) =>
     paketComponents.some(
       (c) =>
-        normKategori(c.kategori_komponen) === 'ONGKIR' &&
+        kategoriBisnisKomponen(c.kategori_komponen, c.nama_komponen) === 'ONGKIR' &&
         (adalahOngkirHewan(nama)
           ? adalahOngkirHewan(c.nama_komponen)
           : c.nama_komponen === nama),
@@ -292,7 +308,7 @@ export async function resolveRincian(
     const tambahOngkir = async (nama: string, qty: number) => {
       const master = (ongkirMasters ?? []).find(
         (m) =>
-          normKategori(m.kategori as string | null) === 'ONGKIR' &&
+          kategoriBisnisKomponen(m.kategori as string | null, m.nama_komponen as string | null) === 'ONGKIR' &&
           (adalahOngkirHewan(nama)
             ? adalahOngkirHewan(m.nama_komponen)
             : m.nama_komponen === nama),
@@ -325,6 +341,7 @@ export async function resolveRincian(
         hpp_satuan: pilihHargaHpp(ongkirPrice as HppPriceRow[] | null, master.id, tanggal),
         hpp_components_id: master.id,
         jenis: '',
+        tipe: '',
       })
     }
     if (butuhOngkirHewan && !sudahAdaOngkir('Ongkir')) await tambahOngkir('Ongkir', 1)
@@ -391,11 +408,24 @@ export async function resolveRincian(
     if (!a?.id_paket || !Number.isInteger(a.qty) || a.qty < 1) return bad('Qty add-on minimal 1')
   }
   if (input.addons.length) {
-    const addonMaster = await listAdditionalUpgrade(admin, false)
+    const addonMaster = await listAdditionalUpgrade(admin, false, idLokasi)
     for (const a of input.addons) {
       const p = addonMaster.find((x) => x.id === a.id_paket)
-      if (!p || (!p.is_active && !allowedAddonIds?.has(p.id))) return bad('Add-on tidak valid')
-      additionalUpgradeRows.push({ id: p.id, nama_produk: p.nama_produk, harga_jual: p.harga_jual, hpp: p.hpp, qty: a.qty })
+      if (p) {
+        if (!p.is_active && !addonSnapshot?.has(p.id)) return bad('Add-on tidak valid')
+        additionalUpgradeRows.push({ id: p.id, nama_produk: p.nama_produk, harga_jual: p.harga_jual, hpp: p.hpp, qty: a.qty })
+        continue
+      }
+      // Master sudah dihapus permanen: pakai snapshot baris order lama.
+      const snap = addonSnapshot?.get(a.id_paket)
+      if (!snap) return bad('Add-on tidak valid')
+      additionalUpgradeRows.push({
+        id: a.id_paket,
+        nama_produk: snap.nama_produk,
+        harga_jual: snap.harga_jual,
+        hpp: snap.hpp,
+        qty: a.qty,
+      })
     }
   }
 

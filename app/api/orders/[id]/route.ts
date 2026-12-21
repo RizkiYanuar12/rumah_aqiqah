@@ -3,7 +3,7 @@ import { requireApiRole } from '@/lib/auth/auth'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { updateOrderBayarH1, updateOrderRincian } from '@/lib/orders/update'
 import { parseRincianInput } from '@/lib/orders/parse'
-import { sudahH1 } from '@/lib/closing'
+import { hariWIB, sudahH1 } from '@/lib/closing'
 
 const TERMINAL = ['BATAL']
 // SEO + CSO + BM (BM sesuai akses yang sama dengan status). Status tidak tersentuh (tetap via PATCH /status oleh CSO/BM).
@@ -15,7 +15,7 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
   const admin = createAdminClient()
   const { data: order, error: eGet } = await admin
     .from('orders')
-    .select('id_pesanan,status,closer_id,id_lokasi,waktu_kirim,stok_dilepas_at')
+    .select('id_pesanan,status,closer_id,id_lokasi,jadwal_kirim,stok_dilepas_at')
     .eq('id_pesanan', id)
     .single()
   if (eGet || !order) return NextResponse.json({ error: 'Order tidak ditemukan' }, { status: 404 })
@@ -30,7 +30,7 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
   }
 
-  const kunci = sudahH1(order.waktu_kirim)
+  const kunci = sudahH1(order.jadwal_kirim)
   if (kunci && order.stok_dilepas_at != null) {
     return NextResponse.json(
       { error: 'Stok sudah dilepas; pembayaran & jadwal tidak bisa diubah.' },
@@ -40,14 +40,20 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
 
   const body = await req.json().catch(() => null)
   const rincian = parseRincianInput(body)
-  const waktu_kirim: string | undefined = body?.waktu_kirim
-  const waktu_tiba: string | undefined = body?.waktu_tiba ?? body?.waktu_kirim
-  if (!waktu_kirim || isNaN(+new Date(waktu_kirim)) || !waktu_tiba || isNaN(+new Date(waktu_tiba))) {
+  const jadwalKirim: string | undefined = body?.jadwal_kirim
+  const waktu_tiba: string | undefined = body?.waktu_tiba ?? body?.jadwal_kirim
+  if (!jadwalKirim || isNaN(+new Date(jadwalKirim)) || !waktu_tiba || isNaN(+new Date(waktu_tiba))) {
     return NextResponse.json({ error: 'Jadwal kirim wajib diisi' }, { status: 400 })
   }
-  if (+new Date(waktu_tiba) < +new Date(waktu_kirim)) {
+  if (+new Date(waktu_tiba) < +new Date(jadwalKirim)) {
     return NextResponse.json(
       { error: 'Jadwal tiba tidak boleh sebelum jadwal kirim', field: 'tiba' },
+      { status: 400 },
+    )
+  }
+  if (rincian.waktu_penyembelihan && hariWIB(jadwalKirim) < hariWIB(rincian.waktu_penyembelihan)) {
+    return NextResponse.json(
+      { error: 'Tanggal kirim tidak boleh sebelum tanggal penyembelihan', field: 'kirim' },
       { status: 400 },
     )
   }
@@ -74,7 +80,7 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
     ongkir_nominal_hewan: rincian.ongkir_nominal_hewan,
     jarak_kirim_dekorasi: rincian.jarak_kirim_dekorasi,
     waktu_penyembelihan: rincian.waktu_penyembelihan,
-    waktu_kirim,
+    jadwal_kirim: jadwalKirim,
     waktu_tiba,
   }
   const result = kunci

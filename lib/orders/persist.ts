@@ -1,6 +1,6 @@
 import 'server-only'
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { COA_PENDAPATAN_BY_KATEGORI, normKategori } from '../hpp-types'
+import { kategoriBisnisKomponen, normKategori } from '../hpp-types'
 import type { LineComponent, RincianOk } from './types'
 
 type LineComponentInsert = LineComponent & { id: string; id_baris: string }
@@ -8,11 +8,15 @@ type LineComponentInsert = LineComponent & { id: string; id_baris: string }
 async function coaRevenue(
   admin: SupabaseClient,
 ): Promise<{ byKategori: Map<string, string | null>; addon: string | null }> {
-  const names = [...new Set(Object.values(COA_PENDAPATAN_BY_KATEGORI))]
-  const { data } = await admin.from('coa').select('id,nama_coa').in('nama_coa', names)
-  const byName = new Map((data ?? []).map((c) => [c.nama_coa as string, c.id as string]))
-  const byKategori = new Map(Object.entries(COA_PENDAPATAN_BY_KATEGORI).map(([k, nama]) => [k, byName.get(nama) ?? null]))
-  return { byKategori, addon: byName.get('Pendapatan Lain-lain') ?? null }
+  const [{ data: kategori }, { data: coaData }] = await Promise.all([
+    admin.from('kategori_komponen').select('kode,coa_id').eq('is_active', true),
+    admin.from('coa').select('id,nama_coa'),
+  ])
+  const byName = new Map((coaData ?? []).map((c) => [c.nama_coa as string, c.id as string]))
+  const addon = byName.get('Pendapatan Lain-lain') ?? null
+  const rows = (kategori ?? []) as { kode: string; coa_id: string | null }[]
+  const byKategori = new Map(rows.map((r) => [normKategori(r.kode), r.coa_id ?? addon]))
+  return { byKategori, addon }
 }
 
 function komponenPendapatan(
@@ -35,6 +39,7 @@ function komponenPendapatan(
     hpp_satuan,
     hpp_components_id: null,
     jenis: '',
+    tipe: '',
   }
 }
 
@@ -119,7 +124,7 @@ export async function buildRincianRows(
         ...c,
         id: crypto.randomUUID(),
         id_baris,
-        coa_id: coa.byKategori.get(normKategori(c.kategori_komponen)) ?? coa.addon,
+        coa_id: coa.byKategori.get(kategoriBisnisKomponen(c.kategori_komponen, c.nama_komponen)) ?? coa.addon,
       }))
     : [
         komponenPendapatan(

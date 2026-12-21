@@ -190,4 +190,16 @@
   [data-cetak] .no-print {
     display: none !important;
   }
+
+  [data-cetak] select,
+  [data-cetak] input,
+  [data-cetak] textarea {
+    appearance: none !important;
+    -webkit-appearance: none !important;
+    border: 0 !important;
+    background: transparent !important;
+    padding: 0 !important;
+    font: inherit !important;
+    color: inherit !important;
+  }
 }

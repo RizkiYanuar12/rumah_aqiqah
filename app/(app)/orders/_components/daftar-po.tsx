@@ -16,21 +16,15 @@ import {
   Search,
 } from 'lucide-react'
 import { fmtDate, fmtRp } from '@/lib/utils/format'
-import type { JenisPo, PoRow } from '@/lib/po'
+import type { JenisPoTampil, PoRow, PoRowKategori } from '@/lib/po'
 import PoDokumen from './po-dokumen'
 
-const LABEL: Record<JenisPo, string> = {
+const LABEL: Record<JenisPoTampil, string> = {
   hewan: 'Hewan',
   masak: 'Masak',
-  dekorasi: 'Dekorasi',
-  fotografer: 'Fotografer',
+  lainnya: 'Lainnya',
 }
-const SATUAN: Record<JenisPo, string> = {
-  hewan: 'Ekor',
-  masak: 'Porsi',
-  dekorasi: 'Paket',
-  fotografer: 'Paket',
-}
+const KATEGORI = Object.keys(LABEL) as JenisPoTampil[]
 const HALAMAN = 4
 
 const PILL: Record<string, string> = {
@@ -78,7 +72,6 @@ const labelHari = (iso?: string | null): string | null => {
 }
 
 const totalBiaya = (r: PoRow) => r.items.reduce((s, it) => s + Number(it.harga) * Number(it.qty), 0)
-const jumlahEkor = (r: PoRow) => r.items.reduce((s, it) => s + Math.max(0, Number(it.qty) || 0), 0)
 const daftarAnak = (r: PoRow) =>
   (r.items[0]?.keterangan ?? '')
     .split('|')
@@ -117,17 +110,16 @@ function StatCard({
   )
 }
 
-export default function DaftarPo({ rows, jenis }: { rows: PoRow[]; jenis: JenisPo }) {
+export default function DaftarPo({ rows }: { rows: PoRowKategori[] }) {
   const router = useRouter()
-  const [cetak, setCetak] = useState<PoRow | null>(null)
+  const [cetak, setCetak] = useState<PoRowKategori | null>(null)
   const [saving, setSaving] = useState<number | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [tab, setTab] = useState<'semua' | 'unpaid' | 'paid' | 'batal'>('semua')
   const [cari, setCari] = useState('')
   const [vendor, setVendor] = useState('')
+  const [kategori, setKategori] = useState('')
   const [halaman, setHalaman] = useState(1)
-  const label = LABEL[jenis]
-  const satuan = SATUAN[jenis]
 
   const stats = useMemo(() => {
     const bulan = tanggalWib(new Date().toISOString())?.slice(0, 7)
@@ -139,13 +131,9 @@ export default function DaftarPo({ rows, jenis }: { rows: PoRow[]; jenis: JenisP
       return d != null && d >= 0 && d <= 7
     })
     return {
-      bulan: {
-        po: dibulanIni.length,
-        ekor: dibulanIni.reduce((s, r) => s + jumlahEkor(r), 0),
-        nilai: dibulanIni.reduce((s, r) => s + totalBiaya(r), 0),
-      },
+      bulan: { po: dibulanIni.length, nilai: dibulanIni.reduce((s, r) => s + totalBiaya(r), 0) },
       unpaid: { po: unpaid.length, nilai: unpaid.reduce((s, r) => s + totalBiaya(r), 0) },
-      pekan: pekanIni.reduce((s, r) => s + jumlahEkor(r), 0),
+      pekan: pekanIni.length,
       paid: { po: paid.length, nilai: paid.reduce((s, r) => s + totalBiaya(r), 0) },
     }
   }, [rows])
@@ -161,6 +149,7 @@ export default function DaftarPo({ rows, jenis }: { rows: PoRow[]; jenis: JenisP
       if (tab === 'paid' && r.status !== 'PAID') return false
       if (tab === 'batal') return false
       if (vendor && r.nama_vendor_label !== vendor) return false
+      if (kategori && r.jenis !== kategori) return false
       if (!q) return true
       const teks = [r.no_po, r.nama_customer, r.nama_vendor_label, ...r.items.map((it) => it.item)]
         .filter(Boolean)
@@ -168,7 +157,7 @@ export default function DaftarPo({ rows, jenis }: { rows: PoRow[]; jenis: JenisP
         .toLowerCase()
       return teks.includes(q)
     })
-  }, [rows, tab, cari, vendor])
+  }, [rows, tab, cari, vendor, kategori])
 
   const totalHalaman = Math.max(1, Math.ceil(tersaring.length / HALAMAN))
   const halamanAman = Math.min(halaman, totalHalaman)
@@ -188,9 +177,10 @@ export default function DaftarPo({ rows, jenis }: { rows: PoRow[]; jenis: JenisP
 
   function ekspor() {
     const baris = [
-      ['No. PO', 'Dibuat', 'Tgl Eksekusi', 'Customer', 'Vendor', 'Spesifikasi', 'Total Biaya', 'Status'],
+      ['No. PO', 'Kategori', 'Dibuat', 'Tgl Eksekusi', 'Customer', 'Vendor', 'Spesifikasi', 'Total Biaya', 'Status'],
       ...tersaring.map((r) => [
         r.no_po ?? '',
+        LABEL[r.jenis],
         fmtDate(r.created_at),
         fmtDate(r.tgl_eksekusi),
         r.nama_customer ?? '',
@@ -206,18 +196,18 @@ export default function DaftarPo({ rows, jenis }: { rows: PoRow[]; jenis: JenisP
     const url = URL.createObjectURL(new Blob(['\uFEFF', isi], { type: 'text/csv;charset=utf-8;' }))
     const a = document.createElement('a')
     a.href = url
-    a.download = `po-${jenis}.csv`
+    a.download = 'po-semua.csv'
     a.click()
     URL.revokeObjectURL(url)
   }
 
-  async function ubahStatus(row: PoRow, status: 'PAID' | 'UNPAID') {
+  async function ubahStatus(row: PoRowKategori, status: 'PAID' | 'UNPAID') {
     setSaving(row.id_pesanan)
     setError(null)
-    const res = await fetch(`/api/orders/${row.id_pesanan}/po-${jenis}`, {
+    const res = await fetch(`/api/orders/${row.id_pesanan}/po-${row.jenis}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ status }),
+      body: JSON.stringify({ status, ...(row.jenis === 'lainnya' ? { id_vendor: row.nama_vendor } : {}) }),
     })
     const json = await res.json().catch(() => ({}))
     setSaving(null)
@@ -232,10 +222,10 @@ export default function DaftarPo({ rows, jenis }: { rows: PoRow[]; jenis: JenisP
     <div className="space-y-5">
       <header className="flex flex-wrap items-start justify-between gap-4">
         <div>
-          <p className="text-xs text-muted-foreground">Pengadaan &amp; Dapur / PO {label} Aqiqah</p>
-          <h1 className="mt-1 text-2xl font-semibold tracking-tight text-maroon">PO {label}</h1>
+          <p className="text-xs text-muted-foreground">Pengadaan &amp; Dapur / Purchase Order Aqiqah</p>
+          <h1 className="mt-1 text-2xl font-semibold tracking-tight text-maroon">Purchase Order</h1>
           <p className="mt-1 max-w-2xl text-sm text-muted-foreground">
-            Riwayat purchase order {jenis} aqiqah. Menandai lunas mencatat pengeluaran riil pembelian di buku kas
+            Riwayat semua purchase order aqiqah. Menandai lunas mencatat pengeluaran riil pembelian di buku kas
             cabang {rows[0]?.kota ?? 'ini'}.
           </p>
         </div>
@@ -246,7 +236,7 @@ export default function DaftarPo({ rows, jenis }: { rows: PoRow[]; jenis: JenisP
           </button>
           <Link href="/orders" className={btnMarun}>
             <Plus className="h-4 w-4" aria-hidden />
-            Buat PO {label}
+            Buat PO
           </Link>
         </div>
       </header>
@@ -261,7 +251,7 @@ export default function DaftarPo({ rows, jenis }: { rows: PoRow[]; jenis: JenisP
         <StatCard
           label="Total PO Bulan Ini"
           value={`${stats.bulan.po} PO`}
-          sub={`${stats.bulan.ekor} ${satuan} · Nilai: ${fmtRp(stats.bulan.nilai)}`}
+          sub={`Nilai: ${fmtRp(stats.bulan.nilai)}`}
           icon={Lock}
           tone="brand"
         />
@@ -274,7 +264,7 @@ export default function DaftarPo({ rows, jenis }: { rows: PoRow[]; jenis: JenisP
         />
         <StatCard
           label="Eksekusi Pekan Ini"
-          value={`${stats.pekan} ${satuan}`}
+          value={`${stats.pekan} PO`}
           sub="Jadwal 7 hari ke depan"
           icon={CalendarDays}
           tone="sky"
@@ -316,7 +306,7 @@ export default function DaftarPo({ rows, jenis }: { rows: PoRow[]; jenis: JenisP
                 setCari(e.target.value)
                 setHalaman(1)
               }}
-              placeholder={`Cari No. PO, Customer, Vendor, Jenis ${label}…`}
+              placeholder="Cari No. PO, Customer, Vendor, Kategori…"
               aria-label="Cari PO"
               className={`${inputCls} w-full pl-9`}
             />
@@ -330,10 +320,26 @@ export default function DaftarPo({ rows, jenis }: { rows: PoRow[]; jenis: JenisP
             aria-label="Filter vendor"
             className={inputCls}
           >
-            <option value="">{jenis === 'hewan' ? 'Semua Mitra Peternakan (Vendor)' : 'Semua Vendor'}</option>
+            <option value="">Semua Vendor</option>
             {vendors.map((v) => (
               <option key={v} value={v}>
                 {v}
+              </option>
+            ))}
+          </select>
+          <select
+            value={kategori}
+            onChange={(e) => {
+              setKategori(e.target.value)
+              setHalaman(1)
+            }}
+            aria-label="Filter kategori PO"
+            className={inputCls}
+          >
+            <option value="">Semua Kategori</option>
+            {KATEGORI.map((k) => (
+              <option key={k} value={k}>
+                {LABEL[k]}
               </option>
             ))}
           </select>
@@ -344,10 +350,11 @@ export default function DaftarPo({ rows, jenis }: { rows: PoRow[]; jenis: JenisP
             <thead>
               <tr className="border-y bg-muted/40 text-left text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">
                 <th className="px-4 py-3">No. PO &amp; Tanggal</th>
+                <th className="px-4 py-3">Kategori</th>
                 <th className="px-4 py-3">Tgl. Eksekusi / Potong</th>
                 <th className="px-4 py-3">Detail Customer &amp; Aqiqah</th>
-                <th className="px-4 py-3">{jenis === 'hewan' ? 'Vendor / Peternakan' : 'Vendor'}</th>
-                <th className="px-4 py-3">Spesifikasi {label}</th>
+                <th className="px-4 py-3">Vendor</th>
+                <th className="px-4 py-3">Spesifikasi</th>
                 <th className="px-4 py-3 text-right">Total Biaya (HPP)</th>
                 <th className="px-4 py-3">Status</th>
                 <th className="px-4 py-3 text-right">Aksi</th>
@@ -356,13 +363,18 @@ export default function DaftarPo({ rows, jenis }: { rows: PoRow[]; jenis: JenisP
             <tbody>
               {tampil.map((r) => {
                 const lunas = r.status === 'PAID'
-                const anak = daftarAnak(r)
+                const anak = r.jenis === 'lainnya' ? [] : daftarAnak(r)
                 return (
-                  <tr key={r.id} className="border-b last:border-0 hover:bg-muted/30">
+                  <tr key={`${r.jenis}:${r.id}`} className="border-b last:border-0 hover:bg-muted/30">
                     <td className="px-4 py-3 align-top font-semibold whitespace-nowrap tabular-nums">
                       {r.no_po ?? '-'}
                       <span className="mt-0.5 block text-[11px] font-normal text-muted-foreground">
                         Dibuat: {fmtDate(r.created_at)}
+                      </span>
+                    </td>
+                    <td className="px-4 py-3 align-top">
+                      <span className="inline-flex items-center rounded-full border bg-muted/40 px-2.5 py-0.5 text-xs font-semibold whitespace-nowrap">
+                        {LABEL[r.jenis]}
                       </span>
                     </td>
                     <td className="px-4 py-3 align-top whitespace-nowrap">
@@ -374,7 +386,7 @@ export default function DaftarPo({ rows, jenis }: { rows: PoRow[]; jenis: JenisP
                           </span>
                         )}
                         <span className="rounded bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground">
-                          {jenis === 'hewan' ? 'Pemotongan' : 'Pengolahan'}
+                          {r.jenis === 'hewan' ? 'Pemotongan' : 'Pengolahan'}
                         </span>
                       </span>
                     </td>
@@ -389,11 +401,6 @@ export default function DaftarPo({ rows, jenis }: { rows: PoRow[]; jenis: JenisP
                     </td>
                     <td className="px-4 py-3 align-top">
                       <span className="font-medium">{r.nama_vendor_label || '-'}</span>
-                      {r.rekening && (
-                        <span className="mt-0.5 block text-xs break-all text-muted-foreground">
-                          Rek. {r.rekening}
-                        </span>
-                      )}
                     </td>
                     <td className="px-4 py-3 align-top">
                       <div className="flex flex-wrap gap-1">
@@ -455,10 +462,10 @@ export default function DaftarPo({ rows, jenis }: { rows: PoRow[]; jenis: JenisP
               })}
               {!tampil.length && (
                 <tr>
-                  <td colSpan={8} className="px-4 py-12 text-center">
-                    <p className="text-base font-medium">Belum ada PO {label}</p>
+                  <td colSpan={9} className="px-4 py-12 text-center">
+                    <p className="text-base font-medium">Belum ada PO</p>
                     <p className="mt-1 text-sm text-muted-foreground">
-                      Buat PO dari tombol PO {label} pada kartu pesanan.
+                      Buat PO dari tombol Cetak &amp; PO pada kartu pesanan.
                     </p>
                   </td>
                 </tr>
@@ -505,7 +512,7 @@ export default function DaftarPo({ rows, jenis }: { rows: PoRow[]; jenis: JenisP
         </div>
       </div>
 
-      {cetak && <PoDokumen key={cetak.id} jenis={jenis} data={cetak} onClose={() => setCetak(null)} />}
+        {cetak && <PoDokumen key={`${cetak.jenis}:${cetak.id}`} jenis={cetak.jenis} data={cetak} onClose={() => setCetak(null)} />}
 
       <footer className="mt-6 border-t pt-4 text-center text-[11px] text-muted-foreground">
         Rumah Aqiqah Indonesia · Hak Cipta © PBRH Cabang {rows[0]?.kota ?? 'Bandung Raya'}

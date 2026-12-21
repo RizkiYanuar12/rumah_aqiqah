@@ -2,7 +2,7 @@
 import { Fragment, useMemo, useState } from 'react'
 import Link from 'next/link'
 import { Card, CardContent } from '@/components/ui/card'
-import { tenggatLabel, statusClosing, ekorOrder } from '@/lib/closing'
+import { tenggatLabel, statusClosing, ekorOrder, STATUS_LABEL, statusPembayaranClosing, type StatusClosing, type StatusBayarClosing } from '@/lib/closing'
 import { fmtDate, fmtRp } from '@/lib/utils/format'
 import type { PembayaranRow, Tagihan } from '@/lib/payments/types'
 import { ChevronDown, ChevronUp, Clock, Plus, Search, UserPlus, Users } from 'lucide-react'
@@ -34,7 +34,7 @@ export type Order = {
   metode_pembayaran: string | null
   harga_final: number | null
   qty: number | null
-  waktu_kirim: string | null
+  jadwal_kirim: string | null
   waktu_tiba: string | null
   tanggal_transaksi: string | null
   created_at: string
@@ -53,24 +53,30 @@ export type Closing = {
   sumber_kemitraan: string | null
   sic_mappings?: { sumber_informasi: string; kategori_sic: string } | null
   kemitraan?: { nama: string; kode: string } | null
-  status: 'BARU' | 'DIPROSES' | 'SELESAI' | 'BATAL'
+  status: StatusClosing
   created_by: string
   created_at: string
   orders?: Order[]
 }
 
 const PILL: Record<Closing['status'], string> = {
-  BARU: 'border-brand/40 bg-brand/5 text-brand',
-  DIPROSES: 'border-emas/70 bg-emas/15 text-maroon',
-  SELESAI: 'border-emerald-200 bg-emerald-50 text-emerald-700',
+  BELUM_DIPROSES: 'border-pink-300 bg-pink-50 text-pink-700',
+  DIPROSES: 'border-blue-300 bg-blue-50 text-blue-700',
+  SELESAI: 'border-maroon bg-maroon text-white',
+  BATAL: 'border-red-800 bg-red-800 text-white',
+}
+
+const PILL_BAYAR: Record<StatusBayarClosing, string> = {
+  LUNAS: 'border-emerald-200 bg-emerald-50 text-emerald-700',
+  'BELUM LUNAS': 'border-pink-300 bg-pink-50 text-pink-700',
   BATAL: 'border-red-300 bg-red-50 text-red-700',
 }
 
-const PILL_TENGGAT: Record<string, string> = {
-  now: 'border-emas bg-emas text-maroon',
-  late: 'border-red-500 bg-red-500 text-white',
-  soon: 'border-emas/70 bg-emas/15 text-maroon',
-  none: 'border-input bg-muted text-muted-foreground',
+const TENGGAT_TEKS: Record<string, string> = {
+  now: 'text-maroon',
+  late: 'text-red-600',
+  soon: 'text-amber-600',
+  none: 'text-muted-foreground',
 }
 
 // Nilai closing aktif: order BATAL tidak dihitung (tidak menagih, tidak berpiutang).
@@ -94,7 +100,7 @@ const initials = (nama: string) =>
 // terlihat tanpa harus membuka baris.
 const worstTenggat = (orders: Order[]) =>
   orders.reduce<{ tone: string; text: string } | null>((acc, o) => {
-    const t = tenggatLabel(o.waktu_kirim)
+    const t = tenggatLabel(o.jadwal_kirim)
     if (t.tone === 'none') return acc
     const rank = { late: 3, now: 2, soon: 1 } as Record<string, number>
     if (!acc || (rank[t.tone] ?? 0) > (rank[acc.tone] ?? 0)) return { tone: t.tone, text: t.text }
@@ -139,7 +145,7 @@ export default function DaftarClosing({
   )
 
   const counts = useMemo(() => {
-    const c = { total: aktif.length, BARU: 0, DIPROSES: 0, SELESAI: 0, BATAL: 0 }
+    const c = { total: aktif.length, BELUM_DIPROSES: 0, DIPROSES: 0, SELESAI: 0, BATAL: 0 }
     for (const l of aktif) c[statusClosing(l.orders)] += 1
     c.BATAL = closing.length - aktif.length
     return c
@@ -197,7 +203,7 @@ export default function DaftarClosing({
 
   const tabs = [
     { key: 'semua', label: 'Semua', n: counts.total },
-    { key: 'BARU', label: 'Baru', n: counts.BARU },
+    { key: 'BELUM_DIPROSES', label: STATUS_LABEL.BELUM_DIPROSES, n: counts.BELUM_DIPROSES },
     { key: 'DIPROSES', label: 'Diproses', n: counts.DIPROSES },
     { key: 'SELESAI', label: 'Selesai', n: counts.SELESAI },
     { key: 'BATAL', label: 'Batal', n: counts.BATAL },
@@ -224,7 +230,7 @@ export default function DaftarClosing({
           </span>
           <span className="inline-flex items-center gap-1.5 rounded-full border border-brand/15 bg-brand/5 px-3 py-1 font-medium text-brand tabular-nums">
             <UserPlus className="size-3.5" aria-hidden />
-            {counts.BARU} baru
+            {counts.BELUM_DIPROSES} belum diproses
           </span>
           <span className="inline-flex items-center gap-1.5 rounded-full border border-emas/30 bg-emas/10 px-3 py-1 font-medium text-maroon tabular-nums">
             <Clock className="size-3.5" aria-hidden />
@@ -361,6 +367,7 @@ export default function DaftarClosing({
                 <th scope="col" className="px-4 py-3 font-medium">Customer</th>
                 <th scope="col" className="px-4 py-3 font-medium">No. HP</th>
                 <th scope="col" className="px-4 py-3 font-medium">Status</th>
+                <th scope="col" className="px-4 py-3 font-medium">Status Bayar</th>
                 <th scope="col" className="px-4 py-3 font-medium">Closer</th>
                 <th scope="col" className="px-4 py-3 font-medium">Sumber</th>
                 <th scope="col" className="px-4 py-3 text-right font-medium">Nilai</th>
@@ -374,6 +381,7 @@ export default function DaftarClosing({
             const email = closingEmail(l)
             // Status tampil = derivasi order (kolom DB tidak dibaca).
             const st = statusClosing(orders)
+            const sb = statusPembayaranClosing(orders, tagihan)
             // Batal tidak punya tenggat nyata — jangan teas deadline-nya.
             const tenggatBaris = st === 'BATAL' ? null : worstTenggat(orders)
             return (
@@ -391,19 +399,24 @@ export default function DaftarClosing({
                     <div className="min-w-0">
                       <p className="truncate font-semibold text-maroon">{l.nama_customer}</p>
                       {email && <p className="truncate text-[12px] text-muted-foreground">{email}</p>}
+                      {tenggatBaris && (
+                        <p className={`truncate text-[12px] font-medium ${TENGGAT_TEKS[tenggatBaris.tone] ?? 'text-muted-foreground'}`}>
+                          {tenggatBaris.text}
+                        </p>
+                      )}
                     </div>
                   </div>
                 </td>
                 <td className="px-4 py-3 whitespace-nowrap tabular-nums">{l.no_hp}</td>
                 <td className="px-4 py-3">
                   <span className={`inline-flex items-center rounded-full border px-2.5 py-1 text-[11px] font-semibold tracking-wide uppercase whitespace-nowrap ${PILL[st]}`}>
-                    {st}
+                    {STATUS_LABEL[st]}
                   </span>
-                  {tenggatBaris && (
-                    <span className={`ml-1.5 inline-flex items-center rounded-full border px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap ${PILL_TENGGAT[tenggatBaris.tone]}`}>
-                      {tenggatBaris.text}
-                    </span>
-                  )}
+                </td>
+                <td className="px-4 py-3">
+                  <span className={`inline-flex items-center rounded-full border px-2.5 py-1 text-[11px] font-semibold tracking-wide uppercase whitespace-nowrap ${PILL_BAYAR[sb]}`}>
+                    {sb}
+                  </span>
                 </td>
                 <td className="max-w-40 truncate px-4 py-3 text-muted-foreground" title={namaSEO[l.created_by] ?? ''}>
                   {namaSEO[l.created_by] ?? l.created_by.slice(0, 8)}
@@ -433,7 +446,7 @@ export default function DaftarClosing({
               </tr>
               {isOpen && (
               <tr className="border-b border-emas/25 bg-emas/4 last:border-0">
-                <td colSpan={8} className="border-l-2 border-emas px-4 py-4">
+                <td colSpan={9} className="border-l-2 border-emas px-4 py-4">
                   <div className="grid gap-x-8 gap-y-3 text-[15px] sm:grid-cols-2 lg:grid-cols-4">
                     <p className="min-w-0"><span className="block text-xs tracking-wide text-muted-foreground uppercase">Email</span><span className="break-all">{email ?? '—'}</span></p>
                     <p className="min-w-0"><span className="block text-xs tracking-wide text-muted-foreground uppercase">Alamat</span><span className="line-clamp-2">{l.alamat}</span></p>
@@ -442,7 +455,7 @@ export default function DaftarClosing({
                   </div>
                   <ul className="mt-3 space-y-3 border-t border-dashed pt-3">
                     {orders.map((o) => {
-                      const tg = tenggatLabel(o.waktu_kirim)
+                      const tg = tenggatLabel(o.jadwal_kirim)
                       const tag = tagihan[o.id_pesanan]
                       const va = (riwayat[o.id_pesanan] ?? []).find(
                         (r) => r.status_payment === 'PENDING' && r.va_number,
@@ -465,10 +478,10 @@ export default function DaftarClosing({
                           <span className="ml-auto font-semibold tabular-nums">{fmtRp(o.harga_final)}</span>
                         </div>
                         <p className="mt-1 text-sm text-muted-foreground tabular-nums">
-                          Kirim: {o.waktu_kirim ? fmtDate(o.waktu_kirim) : '—'}
+                          Kirim: {o.jadwal_kirim ? fmtDate(o.jadwal_kirim) : '—'}
                           {o.waktu_tiba ? ` · Tiba: ${fmtDate(o.waktu_tiba)}` : ''}
                           {' · '}
-                          <span className={`inline-block rounded border px-2 py-0.5 text-xs font-bold tracking-widest uppercase ${PILL_TENGGAT[tg.tone]}`}>
+                          <span className={`text-xs font-bold tracking-widest uppercase ${TENGGAT_TEKS[tg.tone] ?? 'text-muted-foreground'}`}>
                             {tg.text}
                           </span>
                           {' · '}

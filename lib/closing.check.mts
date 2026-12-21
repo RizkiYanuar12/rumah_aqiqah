@@ -1,13 +1,17 @@
 import assert from 'node:assert/strict'
 
-const { sudahH1, waMeLink, isEmailValid, waktuIsoWIB, waktuTibaIso, ekorOrder, ekorOrderLine } = (await import(new URL('./closing.ts', import.meta.url).href)) as {
-  sudahH1: (waktuKirim: string | null | undefined, sekarang?: Date) => boolean
+const { sudahH1, waMeLink, isEmailValid, waktuIsoWIB, waktuTibaIso, ekorOrder, ekorOrderLine, statusPembayaranClosing } = (await import(new URL('./closing.ts', import.meta.url).href)) as {
+  sudahH1: (jadwalKirim: string | null | undefined, sekarang?: Date) => boolean
   waMeLink: (noHp: string | null | undefined, pesan?: string) => string | null
   isEmailValid: (email: unknown) => boolean
   waktuIsoWIB: (local: string) => string
-  waktuTibaIso: (waktuKirim: string, jamTiba: string) => string
+  waktuTibaIso: (jadwalKirim: string, jamTiba: string) => string
   ekorOrder: (lines: { kategori: string | null; qty: number | null; paket?: unknown }[] | null | undefined) => number
   ekorOrderLine: (line: { kategori: string | null; qty: number | null; paket?: unknown }) => number
+  statusPembayaranClosing: (
+    orders: { id_pesanan: string | number; status: string | null }[] | null | undefined,
+    tagihan: Record<string, { statusBayar?: string } | undefined>,
+  ) => string
 }
 
 const now = new Date('2026-11-26T03:00:00.000Z') // 10:00 WIB
@@ -34,6 +38,7 @@ assert.equal(isEmailValid('a'.repeat(35) + '@x.co'), true, 'tepat 40 karakter di
 assert.equal(isEmailValid('a'.repeat(36) + '@x.co'), false, 'lebih dari 40 karakter ditolak')
 
 assert.equal(waktuIsoWIB('2026-12-16T10:54'), '2026-12-16T03:54:00.000Z', 'kirim datetime-local WIB -> UTC')
+assert.equal(waktuIsoWIB('2026-12-16'), '2026-12-15T17:00:00.000Z', 'kirim tanggal saja -> 00:00 WIB')
 assert.equal(waktuIsoWIB(''), '', 'kirim kosong tetap kosong')
 assert.equal(waktuTibaIso('2026-12-16T10:54', '14:54'), '2026-12-16T07:54:00.000Z', 'tiba ikut tanggal kirim')
 assert.equal(waktuTibaIso('2026-12-16T10:54', '09:00'), '2026-12-16T02:00:00.000Z', 'tiba sebelum kirim tetap terbentuk untuk ditolak API')
@@ -52,6 +57,22 @@ assert.equal(
   ]),
   5,
   'total ekor order',
+)
+
+const tgLunas = { 1: { statusBayar: 'LUNAS' } }
+const tgCampur = { 1: { statusBayar: 'LUNAS' }, 2: { statusBayar: 'BELUM_BAYAR' } }
+assert.equal(statusPembayaranClosing([], tgLunas), 'BELUM LUNAS', 'tanpa order = belum lunas')
+assert.equal(statusPembayaranClosing([{ id_pesanan: 1, status: 'BATAL' }], tgLunas), 'BATAL', 'semua order batal = BATAL')
+assert.equal(statusPembayaranClosing([{ id_pesanan: 1, status: 'DIPROSES' }], tgLunas), 'LUNAS', 'semua aktif lunas = LUNAS')
+assert.equal(
+  statusPembayaranClosing([{ id_pesanan: 1, status: 'SELESAI' }, { id_pesanan: 2, status: 'BELUM_DIPROSES' }], tgCampur),
+  'BELUM LUNAS',
+  'ada aktif belum lunas = BELUM LUNAS',
+)
+assert.equal(
+  statusPembayaranClosing([{ id_pesanan: 1, status: 'DIPROSES' }, { id_pesanan: 2, status: 'BATAL' }], tgCampur),
+  'LUNAS',
+  'order BATAL diabaikan bila ada order aktif',
 )
 
 console.log('closing.check: ok')

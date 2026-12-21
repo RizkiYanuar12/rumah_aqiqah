@@ -58,14 +58,19 @@ function isiPesananBerubah(a: OrderFormValues, b: OrderFormValues, termasukBayar
     invRows: v.invRows.map((r) => ({ sku: r.sku, qty: r.qty, harga: Number(r.harga) || 0 })),
     pilihan: Object.entries(v.pilihan).sort(([x], [y]) => x.localeCompare(y)),
     jenisHewan: v.jenisHewan,
-    komponenCustom: v.komponenCustom.map((k) => ({ id: k.hpp_components_id, qty: k.qty })),
+    komponenCustom: v.komponenCustom.map((k) => ({
+      id: k.hpp_components_id,
+      qty: k.qty,
+      jenis: k.jenis ?? '',
+      tipe: k.tipe ?? '',
+    })),
     porsiCustom: v.porsiCustom,
     ...(termasukBayar
       ? {
           tipe: v.tipe,
           metode: v.metode,
           diskon: v.diskon,
-          waktuKirim: v.waktuKirim,
+          jadwalKirim: v.jadwalKirim,
           waktuTiba: v.waktuTiba,
           jarakKirimHewan: v.jarakKirimHewan,
           hargaKirimHewan: v.hargaKirimHewan,
@@ -304,8 +309,8 @@ export default function FormUbahOrder({
             waktu_penyembelihan: v.tanggalPenyembelihan
               ? new Date(`${v.tanggalPenyembelihan}T12:00:00+07:00`).toISOString()
               : null,
-            waktu_kirim: waktuIsoWIB(v.waktuKirim),
-            waktu_tiba: waktuTibaIso(v.waktuKirim, v.waktuTiba),
+            jadwal_kirim: waktuIsoWIB(v.jadwalKirim),
+            waktu_tiba: waktuTibaIso(v.jadwalKirim, v.waktuTiba),
           }),
         })
         const json = await res.json()

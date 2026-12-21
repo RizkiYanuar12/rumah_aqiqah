@@ -12,12 +12,12 @@ export default async function OrdersPage() {
   let q = admin
     .from('orders')
     .select(
-      'id_pesanan,id_lokasi,status,tipe_pembayaran, metode_pembayaran,harga_final,qty,diskon,waktu_kirim,waktu_tiba,waktu_penyembelihan,tanggal_transaksi,created_at,closer_id,stok_dilepas_at,stok_rilis_error' +
+      'id_pesanan,id_lokasi,status,tipe_pembayaran, metode_pembayaran,harga_final,qty,diskon,jadwal_kirim,waktu_tiba,waktu_penyembelihan,tanggal_transaksi,created_at,closer_id,stok_dilepas_at,stok_rilis_error' +
         ',closing(id,nama_customer,no_hp,email_customer,alamat,jenis_customer,id_sumber_informasi,sic_mappings(sumber_informasi))' +
         `,order_lines(${ORDER_LINES_SELECT},order_line_components(nama_komponen,kategori_komponen,qty,harga_satuan,hpp_satuan))` +
         ',order_items(sku,qty,id_baris,hpp_snapshot)',
     )
-    .order('waktu_kirim', { ascending: true })
+    .order('jadwal_kirim', { ascending: true })
   // SEO: hanya order buatannya (closer_id=self, cermin created_by=self di /closing).
   // CSO: semua order di lokasinya. Tanpa lokasi → semua.
   if (role === 'seo') q = q.eq('closer_id', userId)

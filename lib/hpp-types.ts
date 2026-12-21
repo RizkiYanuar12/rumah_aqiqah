@@ -1,7 +1,13 @@
+import type { JenisPoTampil } from './po-konfigurasi'
+
+// Add-on olahan yang sudah tercatat sebagai keterangan di PO Masak; jangan dibuatkan PO Lainnya.
+export const NAMA_ADDON_PO_MASAK = new Set(['Tambahan Olahan Daging + Tulang', 'Tambahan Tumisan'])
+
 export type HppKomponenOpt = {
   id: string
   nama_komponen: string
   kategori: string
+  po_privilege?: string | null
 }
 
 // Baris master HPP (dipakai server & client; pure types).
@@ -16,9 +22,13 @@ export type HppPriceRow = {
 }
 
 export type HppKomposisiRow = {
+  id: string
   hpp_components_id: string
   nama_komponen: string
   kategori: string
+  // Varian baris komposisi (HEWAN boleh punya beberapa baris dengan varian beda).
+  jenis: string
+  tipe: string
   qty: number
   hpp_satuan: number
   // HPP ada tapi periodenya belum berlaku pada tanggal acuan (ditampilkan, bukan dianggap kosong).
@@ -85,26 +95,99 @@ export function normKategori(kategori: string | null | undefined): string {
   return String(kategori ?? '').toUpperCase().replace(/[^A-Z]/g, '')
 }
 
-// Mapping COA pendapatan per kategori komponen (selaras migrasi_coa_reset.sql §34).
-export const COA_PENDAPATAN_BY_KATEGORI: Record<string, string> = {
-  HEWAN: 'Penjualan Aqiqah',
-  MASAKAN: 'Pendapatan Masak',
-  NASIBOX: 'Pendapatan Nasi Box',
-  ONGKIR: 'Pendapatan Ongkos Kirim Reguler',
-  DEKORASI: 'Pendapatan Lain-lain',
-  FOTOGRAFER: 'Pendapatan Lain-lain',
-  LAINNYA: 'Pendapatan Lain-lain',
+// Kategori-kategori ini kini memakai LAINNYA di master; nama tetap menjaga alur khusus.
+export function kategoriBisnisKomponen(kategori: string | null | undefined, nama: string | null | undefined): string {
+  const n = normKategori(nama)
+  if (n === 'ONGKIR' || n.startsWith('ONGKIR')) return 'ONGKIR'
+  if (n.includes('DEKORASI')) return 'DEKORASI'
+  if (n.includes('FOTOGRAFER')) return 'FOTOGRAFER'
+  return normKategori(kategori)
 }
 
-export const KATEGORI_KOMPONEN_OPTIONS = [
-  'HEWAN',
-  'MASAKAN',
-  'NASI BOX',
-  'ONGKIR',
-  'DEKORASI',
-  'FOTOGRAFER',
-  'LAINNYA',
-] as const
+// Jenis kambing yang sah untuk lookup harga HEWAN. Nilai paket seperti 'baby boy'
+// adalah label anak, bukan jenis kambing, jadi tidak boleh dipakai sebagai jenis.
+export const adalahJenisKambing = (s: string | null | undefined): boolean =>
+  ['betina', 'jantan'].includes(String(s ?? '').trim().toLowerCase())
+
+// Bentuk kanonik agar cocok dengan opsi UI (Betina/Jantan), lookup tetap case-insensitive.
+const kanonikJenis = (s: string): string => {
+  const v = s.trim().toLowerCase()
+  return v === 'betina' ? 'Betina' : v === 'jantan' ? 'Jantan' : ''
+}
+
+// Paket hanya menang bila memang berisi betina/jantan; selain itu pakai pilihan user.
+export const jenisKambingEfektif = (
+  jenisPaket: string | null | undefined,
+  pilihan: string | null | undefined,
+): string => {
+  const paket = String(jenisPaket ?? '').trim()
+  if (adalahJenisKambing(paket)) return kanonikJenis(paket)
+  const pil = String(pilihan ?? '').trim()
+  return adalahJenisKambing(pil) ? kanonikJenis(pil) : ''
+}
+
+// Bentuk minimal baris order untuk menentukan jenis PO yang relevan.
+export type BarisPoSumber = {
+  kategori?: string | null
+  jenis_baris?: string | null
+  nama_item?: string | null
+  order_line_components?: { kategori_komponen: string | null; nama_komponen?: string | null }[] | null
+}
+
+// Lainnya juga tersedia pada order terjadwal agar staf bisa membuat PO kurir,
+// termasuk saat komponen ongkir customer tidak dibuat karena tarif gratis.
+export function jenisPoTersedia(lines: BarisPoSumber[], adaJadwalKirim = false): JenisPoTampil[] {
+  const komponen = new Set<string>()
+  for (const l of lines) {
+    for (const c of l.order_line_components ?? []) {
+      komponen.add(kategoriBisnisKomponen(c.kategori_komponen, c.nama_komponen))
+    }
+  }
+  const hasil: JenisPoTampil[] = []
+  if (komponen.has('HEWAN')) hasil.push('hewan')
+  if (komponen.has('MASAKAN') || komponen.has('NASIBOX')) hasil.push('masak')
+  const adaAddon = lines.some(
+    (l) =>
+      (l.jenis_baris === 'ADDON_NON_INVENTORY' || l.jenis_baris === 'ADDON_INVENTORY') &&
+      l.kategori !== 'Ongkos Kirim' &&
+      !NAMA_ADDON_PO_MASAK.has(String(l.nama_item ?? '')),
+  )
+  if (adaJadwalKirim || adaAddon || komponen.has('DEKORASI') || komponen.has('FOTOGRAFER') || komponen.has('BIDAN')) {
+    hasil.push('lainnya')
+  }
+  return hasil
+}
+
+// Vendor cocok untuk satu item: privilege item wajib dimiliki; add-on umum
+// (tanpa privilege) boleh ditangani vendor yang punya minimal satu privilege non-khusus.
+export function vendorCocokPrivilege(
+  privileges: readonly string[],
+  privilegeItem: string | null | undefined,
+  khusus: ReadonlySet<string>,
+): boolean {
+  if (privilegeItem) return privileges.includes(privilegeItem)
+  return privileges.some((p) => !khusus.has(p))
+}
+
+// Vendor cocok untuk sekumpulan item yang dipilih: harus mencakup semua privilege
+// yang dibutuhkan, dan untuk add-on umum minimal punya satu privilege non-khusus.
+export function vendorCocokItems(
+  privileges: readonly string[],
+  dibutuhkan: ReadonlySet<string>,
+  adaUmum: boolean,
+  khusus: ReadonlySet<string>,
+): boolean {
+  if (![...dibutuhkan].every((p) => privileges.includes(p))) return false
+  if (adaUmum && !privileges.some((p) => !khusus.has(p))) return false
+  return true
+}
+
+// Baris lookup kategori komponen (tabel public.kategori_komponen).
+export type KategoriKomponen = {
+  kode: string
+  nama_komponen: string
+  coa_id?: string | null
+}
 
 // Ongkir hewan punya dua nama di master (lama + live); keduanya dianggap sama.
 export function adalahOngkirHewan(nama: string | null | undefined): boolean {
@@ -198,8 +281,8 @@ export function pilihHargaJualRow(
 }
 
 // Satu rumus harga jual komponen untuk server (resolve) & client (modal custom).
-// HEWAN/MASAKAN = harga per unit komponen; NASI BOX = rate per porsi (qty = porsi);
-// ONGKIR/DEKORASI/FOTOGRAFER = harga per unit dari master hpp_components_price.
+// HEWAN/MASAKAN = grid varian; NASI BOX = grid tarif per porsi (qty = porsi);
+// kategori lain memakai harga per unit dari master hpp_components_price.
 export function hitungHargaJualKomponen(input: {
   hpp_components_id: string
   kategori: string
@@ -211,7 +294,7 @@ export function hitungHargaJualKomponen(input: {
   tanggal: string
 }): { ok: true; harga_satuan: number } | { ok: false; error: string } {
   const kategori = normKategori(input.kategori)
-  if (kategori === 'ONGKIR' || kategori === 'DEKORASI' || kategori === 'FOTOGRAFER') {
+  if (kategoriHargaPerUnit(kategori)) {
     const harga = pilihHargaJualUnit(input.hargaKomponen, input.hpp_components_id, input.tanggal, input.jenis)
     return harga > 0 ? { ok: true, harga_satuan: harga } : { ok: false, error: 'harga jual belum diset' }
   }
@@ -301,8 +384,9 @@ export function pilihAksiHpp(rows: HppPeriode[], X: string): HppAksi {
   return { aksi: 'insert' }
 }
 
-// Komponen bertarif flat per unit: tidak memakai varian jenis/tipe.
-export const KATEGORI_UNIT = new Set(['ONGKIR', 'DEKORASI', 'FOTOGRAFER'])
+// Hanya kategori ini memakai grid harga jual; kategori lain memakai harga per unit.
+export const KATEGORI_GRID = new Set(['HEWAN', 'MASAKAN', 'NASIBOX'])
+export const kategoriHargaPerUnit = (kategori: string) => !KATEGORI_GRID.has(normKategori(kategori))
 
 // HPP komponen: unit memakai baris flat (jenis/tipe diabaikan), lainnya memakai varian paket.
 export function pilihHargaHppKomponen(
@@ -313,8 +397,29 @@ export function pilihHargaHppKomponen(
   jenis = '',
   tipe?: string,
 ): number {
-  const unit = KATEGORI_UNIT.has(normKategori(kategori))
+  const unit = kategoriHargaPerUnit(kategori)
   return pilihHargaHpp(rows, id, tanggal, unit ? '' : jenis, unit ? undefined : tipe)
+}
+
+// Jenis kambing untuk tampilan HPP: paket hanya dipakai bila betina/jantan.
+// Selain itu pilih Betina bila tersedia, lalu opsi pertama, default Betina.
+export function jenisHewanTampilan(
+  jenisPaket: string | null | undefined,
+  rows: HppPriceRow[] | null,
+  idKomponen: string,
+): string {
+  const paket = String(jenisPaket ?? '').trim()
+  if (adalahJenisKambing(paket)) return paket
+  const tersedia = [
+    ...new Set(
+      (rows ?? [])
+        .filter((r) => r.hpp_components_id === idKomponen)
+        .map((r) => String(r.jenis ?? '').trim())
+        .filter(adalahJenisKambing),
+    ),
+  ]
+  if (tersedia.some((j) => j.toLowerCase() === 'betina')) return 'Betina'
+  return tersedia[0] ?? 'Betina'
 }
 
 // Baris HPP terdekat yang belum berlaku (mulai setelah tanggal), unit-aware. Untuk ditampilkan
@@ -327,7 +432,7 @@ export function pilihHppBerikut(
   jenis = '',
   tipe?: string,
 ): { hpp_satuan: number; berlaku_mulai: string } | null {
-  const unit = KATEGORI_UNIT.has(normKategori(kategori))
+  const unit = kategoriHargaPerUnit(kategori)
   const j = String(unit ? '' : jenis).trim().toLowerCase()
   const t = unit ? undefined : tipe
   const berikut = (rows ?? [])

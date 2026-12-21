@@ -1,8 +1,8 @@
 import 'server-only'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { resolveRincian } from './resolve'
-import { buildRincianRows, type RincianRows } from './persist'
-import type { EditRincianIn, OrderResult } from './types'
+import { buildRincianRows } from './persist'
+import type { AddonSnapshot, EditRincianIn, OrderResult } from './types'
 
 const PESAN_KUNCI =
   'Paket dan komposisi tidak bisa diubah setelah H-1. Pembayaran & jadwal bisa diubah sebelum stok dilepas; data customer dan anak masih bisa diubah.'
@@ -13,7 +13,6 @@ type Row = Record<string, unknown>
 
 const teks = (v: unknown) => String(v ?? '')
 const angka = (v: unknown) => Number(v ?? 0)
-const tanda = (rows: Row[]) => JSON.stringify(rows.map((r) => JSON.stringify(r)).sort())
 
 async function muatKonteksEdit(admin: SupabaseClient, order_id: number) {
   const { data: order } = await admin
@@ -29,99 +28,19 @@ async function muatKonteksEdit(admin: SupabaseClient, order_id: number) {
   }
   const { data: baris } = await admin
     .from('order_lines')
-    .select('id_baris,id_paket,additional_upgrade_id,kategori')
+    .select('id_baris,id_paket,additional_upgrade_id,kategori,nama_item,harga_satuan,hpp_satuan')
     .eq('order_id', order_id)
-  const allowedAddonIds = new Set<string>()
+  const addonSnapshot = new Map<string, AddonSnapshot>()
   for (const b of baris ?? []) {
     const idAddon = b.additional_upgrade_id ?? b.id_paket
-    if (b.kategori !== 'PAKET' && idAddon) allowedAddonIds.add(idAddon)
+    if (b.kategori === 'PAKET' || !idAddon || addonSnapshot.has(idAddon)) continue
+    addonSnapshot.set(idAddon, {
+      nama_produk: String(b.nama_item ?? ''),
+      harga_jual: Number(b.harga_satuan ?? 0),
+      hpp: Number(b.hpp_satuan ?? 0),
+    })
   }
-  return { order, oldHeld, allowedAddonIds, baris }
-}
-
-async function rincianIntakt(
-  admin: SupabaseClient,
-  order_id: number,
-  rows: RincianRows,
-  barisLama: { id_baris: string | number; kategori: string | null }[] | null,
-): Promise<boolean> {
-  const idsLama = (barisLama ?? []).map((b) => String(b.id_baris))
-  const ongkirLama = new Set(
-    (barisLama ?? []).filter((b) => b.kategori === 'Ongkos Kirim').map((b) => String(b.id_baris)),
-  )
-  const ongkirBaru = new Set(
-    rows.lines.filter((l) => l.kategori === 'Ongkos Kirim').map((l) => teks(l.id_baris)),
-  )
-
-  const { data: barisDb } = await admin
-    .from('order_lines')
-    .select('id_baris,kategori,jenis_baris,id_paket,additional_upgrade_id,sku,nama_item,qty,harga_satuan,hpp_satuan')
-    .eq('order_id', order_id)
-  const { data: komponenDb } = idsLama.length
-    ? await admin
-        .from('order_line_components')
-        .select('id_baris,hpp_components_id,nama_komponen,kategori_komponen,qty,harga_satuan,hpp_satuan,jenis')
-        .in('id_baris', idsLama)
-    : { data: [] as Row[] }
-  const { data: itemDb } = await admin
-    .from('order_items')
-    .select('sku,qty,hpp_snapshot')
-    .eq('order_id', order_id)
-  const { data: olahanDb } = idsLama.length
-    ? await admin.from('order_olahan').select('id_olahan,nama_olahan,kategori').in('id_baris', idsLama)
-    : { data: [] as Row[] }
-
-  const barisLamaNorm = (barisDb ?? [])
-    .filter((b) => b.kategori !== 'Ongkos Kirim')
-    .map((b) => ({
-      jenis: teks(b.jenis_baris),
-      paket: teks(b.id_paket),
-      addon: teks(b.additional_upgrade_id),
-      sku: teks(b.sku),
-      nama: teks(b.nama_item),
-      kategori: teks(b.kategori),
-      qty: angka(b.qty),
-      jual: angka(b.harga_satuan),
-      hpp: angka(b.hpp_satuan),
-    }))
-  const barisBaruNorm = rows.lines
-    .filter((l) => l.kategori !== 'Ongkos Kirim')
-    .map((l) => ({
-      jenis: teks(l.jenis_baris),
-      paket: teks(l.id_paket),
-      addon: teks(l.additional_upgrade_id),
-      sku: teks(l.sku),
-      nama: teks(l.nama_item),
-      kategori: teks(l.kategori),
-      qty: angka(l.qty),
-      jual: angka(l.harga_satuan),
-      hpp: angka(l.hpp_satuan),
-    }))
-
-  const komponenNorm = (list: Row[], ongkirIds: Set<string>) =>
-    list
-      .filter((k) => !ongkirIds.has(teks(k.id_baris)))
-      .map((k) => ({
-        id: teks(k.hpp_components_id),
-        nama: teks(k.nama_komponen),
-        kategori: teks(k.kategori_komponen),
-        qty: angka(k.qty),
-        jual: angka(k.harga_satuan),
-        hpp: angka(k.hpp_satuan),
-        jenis: teks(k.jenis),
-      }))
-  const itemNorm = (list: Row[]) =>
-    list.map((i) => ({ sku: teks(i.sku), qty: angka(i.qty), hpp: angka(i.hpp_snapshot) }))
-  const olahanNorm = (list: Row[]) =>
-    list.map((o) => ({ id: teks(o.id_olahan), nama: teks(o.nama_olahan), kategori: teks(o.kategori) }))
-
-  return (
-    tanda(barisLamaNorm) === tanda(barisBaruNorm) &&
-    tanda(komponenNorm((komponenDb ?? []) as Row[], ongkirLama)) ===
-      tanda(komponenNorm(rows.components, ongkirBaru)) &&
-    tanda(itemNorm((itemDb ?? []) as Row[])) === tanda(itemNorm(rows.items)) &&
-    tanda(olahanNorm((olahanDb ?? []) as Row[])) === tanda(olahanNorm(rows.olahan))
-  )
+  return { order, oldHeld, addonSnapshot, baris }
 }
 
 function p_order(input: EditRincianIn, harga_final: number) {
@@ -135,7 +54,7 @@ function p_order(input: EditRincianIn, harga_final: number) {
     jarak_kirim_dekorasi: input.jarak_kirim_dekorasi ?? null,
     waktu_penyembelihan: input.waktu_penyembelihan ?? null,
     harga_final,
-    waktu_kirim: input.waktu_kirim,
+    jadwal_kirim: input.jadwal_kirim,
     waktu_tiba: input.waktu_tiba,
   }
 }
@@ -160,14 +79,14 @@ export async function updateOrderRincian(
   input: EditRincianIn,
 ): Promise<OrderResult> {
   const fail = (error: string, status = 400): OrderResult => ({ ok: false, error, status })
-  const { order, oldHeld, allowedAddonIds } = await muatKonteksEdit(admin, order_id)
+  const { order, oldHeld, addonSnapshot } = await muatKonteksEdit(admin, order_id)
   const resolved = await resolveRincian(
     admin,
     { ...input, closing_id: (order as { closing_id?: number | null } | null)?.closing_id ?? null },
     (order as { id_lokasi?: string } | null)?.id_lokasi,
     true,
     oldHeld,
-    allowedAddonIds,
+    addonSnapshot,
     (order as { tanggal_transaksi?: string } | null)?.tanggal_transaksi,
   )
   if (!resolved.ok) return fail(resolved.error)
@@ -200,7 +119,7 @@ export async function updateOrderBayarH1(
   input: EditRincianIn,
 ): Promise<OrderResult> {
   const fail = (error: string, status = 400): OrderResult => ({ ok: false, error, status })
-  const { order, oldHeld, allowedAddonIds, baris } = await muatKonteksEdit(admin, order_id)
+  const { order, oldHeld, addonSnapshot } = await muatKonteksEdit(admin, order_id)
   if (!order) return fail('Order tidak ditemukan', 404)
   if (order.status === 'BATAL') return fail('Pesanan batal tidak bisa diubah', 400)
   if (order.stok_dilepas_at) {
@@ -213,17 +132,54 @@ export async function updateOrderBayarH1(
     order.id_lokasi ?? undefined,
     true,
     oldHeld,
-    allowedAddonIds,
+    addonSnapshot,
     order.tanggal_transaksi ?? undefined,
   )
   if (!resolved.ok) return fail(resolved.error)
-  const { paketMaster: paket, harga_final } = resolved.r
+  const { paketMaster: paket } = resolved.r
   if (teks(paket.id) !== teks(order.paket_id) || angka(input.qty) !== angka(order.qty)) {
     return fail(PESAN_ISI, 400)
   }
 
-  const rows = await buildRincianRows(admin, order_id, input.qty, resolved.r)
-  if (!(await rincianIntakt(admin, order_id, rows, baris))) return fail(PESAN_ISI, 400)
+  // Rincian paket terkunci sejak H-1: pertahankan baris tersimpan, hanya ongkir
+  // yang dihitung ulang dari jarak terbaru lewat resolveRincian.
+  const rowsBaru = await buildRincianRows(admin, order_id, input.qty, resolved.r)
+  const { data: lamaLines } = await admin
+    .from('order_lines')
+    .select('id_baris,id_paket,additional_upgrade_id,nama_item,kategori,jenis_baris,qty,harga_satuan,hpp_satuan,sku')
+    .eq('order_id', order_id)
+  const lamaIds = (lamaLines ?? []).map((b) => String(b.id_baris))
+  const ongkirLama = new Set(
+    (lamaLines ?? []).filter((b) => b.kategori === 'Ongkos Kirim').map((b) => String(b.id_baris)),
+  )
+  const { data: komponenLama } = lamaIds.length
+    ? await admin
+        .from('order_line_components')
+        .select('id,id_baris,nama_komponen,kategori_komponen,coa_id,qty,harga_satuan,hpp_satuan,hpp_components_id,jenis,tipe')
+        .in('id_baris', lamaIds)
+    : { data: [] as Row[] }
+  const { data: itemLama } = await admin
+    .from('order_items')
+    .select('id_baris,sku,qty,hpp_snapshot')
+    .eq('order_id', order_id)
+  const { data: olahanLama } = lamaIds.length
+    ? await admin.from('order_olahan').select('id_baris,id_olahan,nama_olahan,kategori').in('id_baris', lamaIds)
+    : { data: [] as Row[] }
+
+  const ongkirBaru = new Set(
+    rowsBaru.lines.filter((l) => l.kategori === 'Ongkos Kirim').map((l) => teks(l.id_baris)),
+  )
+  const lines = [
+    ...(lamaLines ?? []).filter((b) => b.kategori !== 'Ongkos Kirim'),
+    ...rowsBaru.lines.filter((l) => l.kategori === 'Ongkos Kirim'),
+  ]
+  const components = [
+    ...((komponenLama ?? []) as Row[]).filter((c) => !ongkirLama.has(teks(c.id_baris))),
+    ...rowsBaru.components.filter((c) => ongkirBaru.has(teks(c.id_baris))),
+  ]
+  const harga_final = Math.round(
+    lines.reduce((s, l) => s + angka(l.harga_satuan) * angka(l.qty), 0) - angka(input.diskon),
+  )
 
   const { data: tagihan } = await admin
     .from('v_status_pembayaran_order')
@@ -238,10 +194,10 @@ export async function updateOrderBayarH1(
   const { data, error } = await admin.rpc('ubah_order_bayar_h1', {
     p_order_id: order_id,
     p_order: p_order(input, harga_final),
-    p_lines: rows.lines,
-    p_components: rows.components,
-    p_items: rows.items,
-    p_olahan: rows.olahan,
+    p_lines: lines,
+    p_components: components,
+    p_items: itemLama ?? [],
+    p_olahan: olahanLama ?? [],
   })
   if (error) return pesanRpc(error.message || 'Gagal menyimpan pembayaran & jadwal', fail)
 

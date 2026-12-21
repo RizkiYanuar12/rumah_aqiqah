@@ -5,7 +5,7 @@ import { useRouter } from 'next/navigation'
 import { Plus, ReceiptText, Trash2 } from 'lucide-react'
 import { Card, CardContent } from '@/components/ui/card'
 import { fmtRp } from '@/lib/utils/format'
-import type { HppKomponenOpt, HppKomposisiRow } from '@/lib/hpp-types'
+import { kategoriHargaPerUnit, type HppKomponenOpt, type HppKomposisiRow } from '@/lib/hpp-types'
 
 export async function kirimHpp(method: string, body: object): Promise<void> {
   const res = await fetch('/api/hpp', {
@@ -34,6 +34,7 @@ const kategoriTone = (k: string) => {
   if (kategori.includes('MASAKAN')) return 'bg-violet-100 text-violet-700'
   if (kategori.includes('ONGKIR')) return 'bg-sky-100 text-sky-700'
   if (kategori.includes('DEKORASI')) return 'bg-pink-100 text-pink-700'
+  if (kategori.includes('BIDAN')) return 'bg-emerald-100 text-emerald-700'
   return 'bg-muted text-muted-foreground'
 }
 
@@ -48,16 +49,30 @@ function FormTambah({
 }) {
   const [id, setId] = useState('')
   const [qty, setQty] = useState('1')
+  const [jenis, setJenis] = useState('')
+  const [tipe, setTipe] = useState('')
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
+
+  const kategori = komponen.find((k) => k.id === id)?.kategori?.toUpperCase() ?? ''
+  const butuhJenis = kategori.includes('HEWAN')
+  const butuhTipe = butuhJenis || kategori.includes('MASAKAN')
 
   const simpan = async () => {
     setBusy(true)
     setErr('')
     try {
-      await kirimHpp('POST', { id_paket: idPaket, hpp_components_id: id, qty: Number(qty) })
+      await kirimHpp('POST', {
+        id_paket: idPaket,
+        hpp_components_id: id,
+        qty: Number(qty),
+        jenis: butuhJenis ? jenis : '',
+        tipe: butuhTipe ? tipe : '',
+      })
       setId('')
       setQty('1')
+      setJenis('')
+      setTipe('')
       onDone()
     } catch (e) {
       setErr(e instanceof Error ? e.message : 'Gagal menambah')
@@ -88,6 +103,36 @@ function FormTambah({
             </option>
           ))}
         </select>
+        {butuhJenis && (
+          <select
+            value={jenis}
+            onChange={(e) => setJenis(e.target.value)}
+            aria-label="Jenis hewan"
+            className={inputCls}
+          >
+            <option value="">Jenis…</option>
+            {['Betina', 'Jantan'].map((j) => (
+              <option key={j} value={j}>
+                {j}
+              </option>
+            ))}
+          </select>
+        )}
+        {butuhTipe && (
+          <select
+            value={tipe}
+            onChange={(e) => setTipe(e.target.value)}
+            aria-label="Tipe komponen"
+            className={inputCls}
+          >
+            <option value="">Tipe…</option>
+            {['A', 'B', 'C', 'D', 'E'].map((t) => (
+              <option key={t} value={t}>
+                {t}
+              </option>
+            ))}
+          </select>
+        )}
         <input
           value={qty}
           onChange={(e) => setQty(e.target.value)}
@@ -96,7 +141,12 @@ function FormTambah({
           aria-label="Qty per paket"
           className={`${inputCls} w-24 shrink-0 text-right tabular-nums`}
         />
-        <button type="button" disabled={busy || !id} onClick={simpan} className={btnMarun}>
+        <button
+          type="button"
+          disabled={busy || !id || (butuhJenis && !jenis) || (butuhTipe && !tipe)}
+          onClick={simpan}
+          className={btnMarun}
+        >
           <Plus className="mr-1.5 h-4 w-4" />
           Tambah
         </button>
@@ -131,6 +181,7 @@ function BarisHpp({
     setErr('')
     try {
       await kirimHpp('PATCH', {
+        id: r.id,
         id_paket: idPaket,
         hpp_components_id: r.hpp_components_id,
         qty: Number(qty),
@@ -144,11 +195,12 @@ function BarisHpp({
   }
 
   const hapus = async () => {
-    if (!confirm(`Hapus ${r.nama_komponen} dari komposisi HPP?`)) return
+    const varian = [r.jenis, r.tipe].filter(Boolean).join(' ')
+    if (!confirm(`Hapus ${r.nama_komponen}${varian ? ` ${varian}` : ''} dari komposisi HPP?`)) return
     setBusy(true)
     setErr('')
     try {
-      await kirimHpp('DELETE', { id_paket: idPaket, hpp_components_id: r.hpp_components_id })
+      await kirimHpp('DELETE', { id: r.id, id_paket: idPaket, hpp_components_id: r.hpp_components_id })
       onDone()
     } catch (e) {
       setErr(e instanceof Error ? e.message : 'Gagal menghapus')
@@ -162,6 +214,13 @@ function BarisHpp({
     <tr className="border-b last:border-0 hover:bg-muted/20">
       <td className="px-4 py-3">
         <p className="font-medium">{r.nama_komponen}</p>
+        {(r.jenis || r.tipe) && (
+          <p className="text-xs text-muted-foreground">
+            {r.kategori.toUpperCase().includes('MASAKAN')
+              ? `Masak ${r.tipe}`.trim()
+              : [r.jenis, r.tipe].filter(Boolean).join(' · ')}
+          </p>
+        )}
       </td>
       <td className="px-4 py-3">
         <span
@@ -173,7 +232,7 @@ function BarisHpp({
       <td className="px-4 py-3 text-right">
         <input
           value={qty}
-          onChange={(e) => onQty(r.hpp_components_id, e.target.value)}
+          onChange={(e) => onQty(r.id, e.target.value)}
           inputMode="decimal"
           aria-label={`Qty ${r.nama_komponen}`}
           className={`${inputCls} w-20 text-right tabular-nums`}
@@ -231,7 +290,7 @@ function FormHarga({
   const [err, setErr] = useState('')
 
   const kategori = komponen.find((k) => k.id === id)?.kategori?.toUpperCase() ?? ''
-  const butuhJual = kategori === 'ONGKIR' || kategori === 'DEKORASI' || kategori === 'FOTOGRAFER'
+  const butuhJual = kategoriHargaPerUnit(kategori)
   const butuhTipe = kategori === 'HEWAN' || kategori === 'MASAKAN'
   const butuhJenis = kategori === 'HEWAN'
 
@@ -367,10 +426,13 @@ export default function FormHpp({
 }) {
   const router = useRouter()
   const segar = () => router.refresh()
-  const dipakai = new Set(rows.map((r) => r.hpp_components_id))
-  const tersedia = komponen.filter((k) => !dipakai.has(k.id))
+  // HEWAN/MASAKAN tetap ditawarkan agar varian kedua (A lalu B) bisa ditambah.
+  const tersedia = komponen.filter((k) => {
+    const kat = k.kategori.toUpperCase()
+    return kat.includes('HEWAN') || kat.includes('MASAKAN') || !rows.some((r) => r.hpp_components_id === k.id)
+  })
   const total = rows.reduce(
-    (s, r) => s + (Number(qty[r.hpp_components_id]) || 0) * r.hpp_satuan,
+    (s, r) => s + (Number(qty[r.id]) || 0) * r.hpp_satuan,
     0,
   )
   const belumLengkap = rows.some((r) => !r.hpp_satuan)
@@ -434,10 +496,10 @@ export default function FormHpp({
               <tbody>
                 {rows.map((r) => (
                   <BarisHpp
-                    key={r.hpp_components_id}
+                    key={r.id}
                     idPaket={idPaket}
                     r={r}
-                    qty={qty[r.hpp_components_id] ?? String(r.qty)}
+                    qty={qty[r.id] ?? String(r.qty)}
                     onQty={onQty}
                     onDone={segar}
                   />

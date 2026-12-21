@@ -50,7 +50,6 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     scope.orderId,
     {
       nama_vendor: idVendor,
-      rekening: typeof body.rekening === 'string' ? body.rekening : null,
       keterangan: body?.keterangan,
     },
     auth.userId,

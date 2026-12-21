@@ -38,7 +38,7 @@ export default function AnakSection({
 
             <div className="grid gap-1.5">
               <Label htmlFor={`anak-${i}-nama`}>
-                Nama anak <span className="text-brand">*</span>
+                <span className="text-brand"> Nama anak *</span>
               </Label>
               <Input
                 id={`anak-${i}-nama`}
@@ -55,7 +55,7 @@ export default function AnakSection({
 
             <div className="grid gap-1.5">
               <span className="text-sm font-medium">
-                Jenis kelamin <span className="text-brand">*</span>
+                <span className="text-brand"> Jenis kelamin *</span>
               </span>
               <div
                 id={`anak-${i}-jekel`}
@@ -86,7 +86,7 @@ export default function AnakSection({
 
             <div className="grid gap-1.5">
               <Label htmlFor={`anak-${i}-lahir`}>
-                Tanggal lahir <span className="text-brand">*</span>
+                <span className="text-brand"> Tanggal lahir *</span>
               </Label>
               <Input
                 id={`anak-${i}-lahir`}
@@ -104,7 +104,7 @@ export default function AnakSection({
 
             <div className="grid gap-1.5">
               <Label htmlFor={`anak-${i}-tempat`}>
-                Tempat lahir <span className="text-brand">*</span>
+                <span className="text-brand"> Tempat lahir *</span>
               </Label>
               <Input
                 id={`anak-${i}-tempat`}
@@ -121,7 +121,7 @@ export default function AnakSection({
 
             <div className="grid gap-1.5">
               <Label htmlFor={`anak-${i}-ayah`}>
-                Nama ayah <span className="text-brand">*</span>
+                <span className="text-brand"> Nama ayah *</span>
               </Label>
               <Input
                 id={`anak-${i}-ayah`}
@@ -138,7 +138,7 @@ export default function AnakSection({
 
             <div className="grid gap-1.5">
               <Label htmlFor={`anak-${i}-ibu`}>
-                Nama ibu <span className="text-brand">*</span>
+                <span className="text-brand"> Nama ibu *</span>
               </Label>
               <Input
                 id={`anak-${i}-ibu`}

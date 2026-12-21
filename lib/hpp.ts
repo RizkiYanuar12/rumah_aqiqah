@@ -1,7 +1,7 @@
 import 'server-only'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { HargaJualGridRow, HppKomponenOpt, HppKomposisiRow, HppPaket, AlternatifOpt, HppPriceView, HppPriceRow } from './hpp-types'
-import { COA_PENDAPATAN_BY_KATEGORI, normKategori, validasiBarisGrid, tanggalAcuan, pilihAksiHpp, tanggalSebelum, pilihHargaHppKomponen, pilihHppBerikut, KATEGORI_UNIT, type HppPeriode } from './hpp-types'
+import { normKategori, validasiBarisGrid, tanggalAcuan, pilihAksiHpp, tanggalSebelum, pilihHargaHppKomponen, pilihHppBerikut, adalahJenisKambing, jenisHewanTampilan, kategoriHargaPerUnit, type HppPeriode, type KategoriKomponen } from './hpp-types'
 
 export { tanggalAcuan } from './hpp-types'
 
@@ -46,11 +46,20 @@ export async function listHppPrice(admin: SupabaseClient, idLokasi?: string): Pr
 export async function listHppKomponen(admin: SupabaseClient): Promise<HppKomponenOpt[]> {
   const { data } = await admin
     .from('komponen')
-    .select('id,nama_komponen,kategori')
+    .select('id,nama_komponen,kategori,po_privilege')
     .eq('is_active', true)
     .order('kategori')
     .order('nama_komponen')
   return (data ?? []) as HppKomponenOpt[]
+}
+
+export async function listKategoriKomponen(admin: SupabaseClient): Promise<KategoriKomponen[]> {
+  const { data } = await admin
+    .from('kategori_komponen')
+    .select('kode,nama_komponen,coa_id')
+    .eq('is_active', true)
+    .order('kode')
+  return (data ?? []) as KategoriKomponen[]
 }
 
 // Grup alternatif yang masih dipakai (NGEMIX). HEWAN cukup dipilih lewat `jenis`.
@@ -99,7 +108,7 @@ export async function listHppPaket(
 ): Promise<HppPaket[]> {
   const { data: komposisi } = await admin
     .from('paket_hpp_komponen')
-    .select('id_paket,hpp_components_id,qty')
+    .select('id,id_paket,hpp_components_id,qty,jenis,tipe')
   if (!komposisi?.length) return []
 
   const ids = [...new Set(komposisi.map((k) => k.hpp_components_id as string))]
@@ -123,16 +132,25 @@ export async function listHppPaket(
     const m = (komponen ?? []).find((x) => x.id === k.hpp_components_id)
     const info = paketById.get(idPaket)
     const kategori = (m?.kategori ?? 'LAINNYA') as string
-    const jenis = kategori === 'HEWAN' ? String(info?.jenis ?? '').trim() : ''
-    const tipe = String(info?.tipe ?? '').trim()
     const idKomponen = k.hpp_components_id as string
+    const tipePaket = String(info?.tipe ?? '').trim()
+    // Varian baris komposisi menang; selain itu paket dipakai sebagai fallback.
+    const jenis =
+      kategori === 'HEWAN'
+        ? String(k.jenis ?? '').trim() || jenisHewanTampilan(info?.jenis, harga as HppPriceRow[] | null, idKomponen)
+        : ''
+    const butuhTipe = kategori === 'HEWAN' || kategori === 'MASAKAN'
+    const tipe = butuhTipe ? String(k.tipe ?? '').trim() || tipePaket : tipePaket
     const hppAktif = pilihHargaHppKomponen(harga as HppPriceRow[] | null, idKomponen, tanggal, kategori, jenis, tipe)
     const berikut =
       hppAktif > 0 ? null : pilihHppBerikut(harga as HppPriceRow[] | null, idKomponen, tanggal, kategori, jenis, tipe)
     const row: HppKomposisiRow = {
+      id: k.id as string,
       hpp_components_id: idKomponen,
       nama_komponen: (m?.nama_komponen ?? 'Komponen') as string,
       kategori,
+      jenis,
+      tipe,
       qty: Number(k.qty) || 0,
       hpp_satuan: hppAktif > 0 ? hppAktif : (berikut?.hpp_satuan ?? 0),
       belum_berlaku: !hppAktif && !!berikut,
@@ -155,7 +173,7 @@ async function cekPaket(admin: SupabaseClient, idPaket: string): Promise<boolean
 
 export async function addHppKomposisi(
   admin: SupabaseClient,
-  input: { id_paket?: string; hpp_components_id?: string; qty?: number },
+  input: { id_paket?: string; hpp_components_id?: string; qty?: number; jenis?: string; tipe?: string },
 ): Promise<HppResult> {
   if (!input.id_paket || !input.hpp_components_id) return fail('Paket dan komponen wajib dipilih')
   if (!Number.isFinite(input.qty) || Number(input.qty) <= 0) return fail('Qty harus lebih dari 0')
@@ -163,24 +181,36 @@ export async function addHppKomposisi(
 
   const { data: komponen } = await admin
     .from('komponen')
-    .select('id')
+    .select('id,kategori')
     .eq('id', input.hpp_components_id)
     .eq('is_active', true)
     .maybeSingle()
   if (!komponen) return fail('Komponen tidak ditemukan / tidak aktif')
+
+  const katKomponen = normKategori((komponen as { kategori?: string }).kategori)
+  const isHewan = katKomponen === 'HEWAN'
+  const isMasak = katKomponen === 'MASAKAN'
+  const jenis = isHewan ? String(input.jenis ?? '').trim() : ''
+  const tipe = isHewan || isMasak ? String(input.tipe ?? '').trim() : ''
+  if (isHewan && !adalahJenisKambing(jenis)) return fail('Jenis hewan wajib dipilih (Betina/Jantan)')
+  if ((isHewan || isMasak) && !tipe) return fail('Tipe komponen wajib dipilih')
 
   const { data: dup } = await admin
     .from('paket_hpp_komponen')
     .select('id')
     .eq('id_paket', input.id_paket)
     .eq('hpp_components_id', input.hpp_components_id)
+    .eq('jenis', jenis)
+    .eq('tipe', tipe)
     .maybeSingle()
-  if (dup) return fail('Komponen ini sudah ada di paket (ubah qty saja)')
+  if (dup) return fail('Varian komponen ini sudah ada di paket (ubah qty saja)')
 
   const { error } = await admin.from('paket_hpp_komponen').insert({
     id_paket: input.id_paket,
     hpp_components_id: input.hpp_components_id,
     qty: input.qty,
+    jenis,
+    tipe,
   })
   if (error) return fail(error.message, 500)
   return { ok: true }
@@ -188,17 +218,18 @@ export async function addHppKomposisi(
 
 export async function updateHppKomposisiQty(
   admin: SupabaseClient,
-  input: { id_paket?: string; hpp_components_id?: string; qty?: number },
+  input: { id?: string; id_paket?: string; hpp_components_id?: string; qty?: number },
 ): Promise<HppResult> {
-  if (!input.id_paket || !input.hpp_components_id) return fail('Paket dan komponen wajib dipilih')
   if (!Number.isFinite(input.qty) || Number(input.qty) <= 0) return fail('Qty harus lebih dari 0')
+  if (!input.id && (!input.id_paket || !input.hpp_components_id)) {
+    return fail('Baris komposisi tidak dikenali')
+  }
 
-  const { data, error } = await admin
-    .from('paket_hpp_komponen')
-    .update({ qty: input.qty })
-    .eq('id_paket', input.id_paket)
-    .eq('hpp_components_id', input.hpp_components_id)
-    .select('id')
+  let qb = admin.from('paket_hpp_komponen').update({ qty: input.qty })
+  qb = input.id
+    ? qb.eq('id', input.id)
+    : qb.eq('id_paket', input.id_paket!).eq('hpp_components_id', input.hpp_components_id!)
+  const { data, error } = await qb.select('id')
   if (error) return fail(error.message, 500)
   if (!data?.length) return fail('Komponen tidak ada di paket', 404)
   return { ok: true }
@@ -206,16 +237,17 @@ export async function updateHppKomposisiQty(
 
 export async function deleteHppKomposisi(
   admin: SupabaseClient,
-  key: { id_paket?: string; hpp_components_id?: string },
+  key: { id?: string; id_paket?: string; hpp_components_id?: string },
 ): Promise<HppResult> {
-  if (!key.id_paket || !key.hpp_components_id) return fail('Paket dan komponen wajib dipilih')
+  if (!key.id && (!key.id_paket || !key.hpp_components_id)) {
+    return fail('Baris komposisi tidak dikenali')
+  }
 
-  const { data, error } = await admin
-    .from('paket_hpp_komponen')
-    .delete()
-    .eq('id_paket', key.id_paket)
-    .eq('hpp_components_id', key.hpp_components_id)
-    .select('id')
+  let qb = admin.from('paket_hpp_komponen').delete()
+  qb = key.id
+    ? qb.eq('id', key.id)
+    : qb.eq('id_paket', key.id_paket!).eq('hpp_components_id', key.hpp_components_id!)
+  const { data, error } = await qb.select('id')
   if (error) return fail(error.message, 500)
   if (!data?.length) return fail('Komponen tidak ada di paket', 404)
   return { ok: true }
@@ -447,12 +479,13 @@ export async function deleteHargaJual(
 }
 
 // Buat komponen master baru + HPP (hpp_components_price) + harga jual (harga_jual_komponen
-// untuk non-unit, atau kolom harga_jual di hpp_components_price untuk ONGKIR/DEKORASI/FOTOGRAFER).
+// grid untuk HEWAN/MASAKAN/NASI BOX, atau kolom harga_jual di hpp_components_price untuk kategori lain).
 export async function createKomponenHarga(
   admin: SupabaseClient,
   input: {
     nama_komponen?: string
     kategori?: string
+    po_privilege?: string | null
     id_lokasi?: string
     jenis?: string
     tipe?: string
@@ -465,9 +498,19 @@ export async function createKomponenHarga(
 ): Promise<{ ok: true; id: string } | { ok: false; error: string; status: number }> {
   const nama = String(input.nama_komponen ?? '').trim()
   const kategori = String(input.kategori ?? '').trim().toUpperCase()
+  const poPrivilege = String(input.po_privilege ?? '').trim()
   const idLokasi = String(input.id_lokasi ?? '').trim()
   if (!nama) return fail('Nama komponen wajib diisi')
   if (!kategori) return fail('Kategori komponen wajib dipilih')
+  if (poPrivilege) {
+    const { data: vendors, error } = await admin.from('vendor').select('privileges')
+    if (error) return fail(error.message, 500)
+    const tersedia = new Set(
+      ((vendors ?? []) as { privileges: string[] | null }[])
+        .flatMap((v) => v.privileges ?? [])
+    )
+    if (!tersedia.has(poPrivilege)) return fail('Privilege PO tidak tersedia pada vendor')
+  }
   if (!idLokasi) return fail('Lokasi wajib dipilih')
   if (!Number.isFinite(input.hpp_satuan) || Number(input.hpp_satuan) < 0) {
     return fail('HPP satuan tidak valid')
@@ -487,7 +530,7 @@ export async function createKomponenHarga(
   }
 
   const katNorm = normKategori(kategori)
-  const unit = KATEGORI_UNIT.has(katNorm)
+  const unit = kategoriHargaPerUnit(katNorm)
   let gridNilai: ReturnType<typeof validasiBarisGrid> | null = null
   if (!unit) {
     gridNilai = validasiBarisGrid({
@@ -510,16 +553,29 @@ export async function createKomponenHarga(
     return fail(`Komponen "${nama}" sudah terdaftar di katalog`)
   }
 
-  const namaCoa = COA_PENDAPATAN_BY_KATEGORI[katNorm] ?? COA_PENDAPATAN_BY_KATEGORI.LAINNYA
-  const { data: coa } = await admin.from('coa').select('id').eq('nama_coa', namaCoa).maybeSingle()
+  const { data: katRow } = await admin
+    .from('kategori_komponen')
+    .select('coa_id')
+    .eq('kode', kategori)
+    .maybeSingle()
+  let coaId = (katRow?.coa_id as string | null | undefined) ?? null
+  if (!coaId) {
+    const { data: coaFallback } = await admin
+      .from('coa')
+      .select('id')
+      .eq('nama_coa', 'Pendapatan Lain-lain')
+      .maybeSingle()
+    coaId = coaFallback?.id ?? null
+  }
 
   const { data: baru, error: errKomp } = await admin
     .from('komponen')
     .insert({
       nama_komponen: nama,
       kategori,
+      po_privilege: poPrivilege || null,
       is_active: true,
-      coa_id: coa?.id ?? null,
+      coa_id: coaId,
       alternatif_grup: null,
     })
     .select('id')
@@ -557,4 +613,39 @@ export async function createKomponenHarga(
   }
 
   return { ok: true, id: baru.id as string }
+}
+
+// Arsipkan komponen katalog; harga dan order historis tetap dipertahankan.
+export async function hapusKomponenHarga(
+  admin: SupabaseClient,
+  id: string,
+): Promise<{ ok: true } | { ok: false; error: string; status: number }> {
+  const komponenId = String(id ?? '').trim()
+  if (!komponenId) return fail('ID komponen wajib diisi')
+
+  const { data: komponen, error: errKomponen } = await admin
+    .from('komponen')
+    .select('id,is_active')
+    .eq('id', komponenId)
+    .maybeSingle()
+  if (errKomponen) return fail(errKomponen.message, 500)
+  if (!komponen) return fail('Komponen tidak ditemukan', 404)
+  if (!komponen.is_active) return { ok: true }
+
+  const { count, error: errResep } = await admin
+    .from('paket_hpp_komponen')
+    .select('id', { count: 'exact', head: true })
+    .eq('hpp_components_id', komponenId)
+  if (errResep) return fail(errResep.message, 500)
+  if ((count ?? 0) > 0) {
+    return fail('Komponen masih dipakai di resep paket. Hapus dari resep paket dulu.', 409)
+  }
+
+  const { error } = await admin
+    .from('komponen')
+    .update({ is_active: false })
+    .eq('id', komponenId)
+    .eq('is_active', true)
+  if (error) return fail(error.message, 500)
+  return { ok: true }
 }

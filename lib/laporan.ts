@@ -125,7 +125,7 @@ export const csvCell = (v: string | number | null | undefined) =>
 export const STATUS_STYLE: Record<string, string> = {
   SELESAI: 'border-emerald-200 bg-emerald-50 text-emerald-700',
   DIPROSES: 'border-amber-200 bg-amber-50 text-amber-700',
-  PENDING: 'border-slate-200 bg-slate-100 text-slate-600',
+  BELUM_DIPROSES: 'border-pink-300 bg-pink-50 text-pink-700',
   BATAL: 'border-red-200 bg-red-50 text-red-600',
   LUNAS: 'border-emerald-200 bg-emerald-50 text-emerald-700',
   ON_PROGRESS: 'border-amber-200 bg-amber-50 text-amber-700',
@@ -341,7 +341,7 @@ export function daftarTagihanBelumDibayar(
 }
 
 // Ringkasan tagihan pelanggan dari baris laporan (sudah terfilter tanggal/cabang).
-// "Jatuh tempo" memakai proksi tanggal kirim (waktu_kirim), bukan tempo pembayaran.
+// "Jatuh tempo" memakai proksi tanggal kirim (jadwal_kirim), bukan tempo pembayaran.
 export function hitungTagihanBelumDibayar(
   rows: TagihanRow[],
   statusMap: Record<string, string>,

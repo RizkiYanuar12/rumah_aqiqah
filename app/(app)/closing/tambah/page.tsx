@@ -56,7 +56,7 @@ export default async function TambahClosingPage({
         .eq('is_active', true)
         .order('nama_olahan'),
       listResep(admin, lokasiEfektif),
-      listAdditionalUpgrade(admin),
+      listAdditionalUpgrade(admin, true, lokasiEfektif),
       listSumberInformasi(admin),
       listKemitraan(admin),
       listHppPaket(admin, lokasiEfektif),

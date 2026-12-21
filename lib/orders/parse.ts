@@ -22,7 +22,12 @@ export function parseRincianInput(src: unknown) {
     ],
     komponen_custom: asArr(s.komponen_custom).map((v): KomponenCustomIn => {
       const o = asObj(v)
-      return { hpp_components_id: String(o.hpp_components_id ?? '').trim(), qty: Number(o.qty ?? 0) }
+      return {
+        hpp_components_id: String(o.hpp_components_id ?? '').trim(),
+        qty: Number(o.qty ?? 0),
+        jenis: String(o.jenis ?? '').trim(),
+        tipe: String(o.tipe ?? '').trim(),
+      }
     }),
     inventory: asArr(s.inventory).map((v): InventoryIn => {
       const o = asObj(v)

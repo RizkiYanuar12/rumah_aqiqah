@@ -14,12 +14,12 @@ export async function POST(req: Request) {
   const admin = createAdminClient()
   const { data: row, error } = await admin
     .from('pengeluaran_operasional_cabang')
-    .select('id_expense,created_by,id_po,id_po_masak,id_po_fotografer,id_po_dekorasi,jurnal_sync_status')
+    .select('id_expense,created_by,id_po,id_po_masak,id_po_lainnya,jurnal_sync_status')
     .eq('id_expense', id)
     .maybeSingle()
   if (error) return NextResponse.json({ error: error.message }, { status: 500 })
   if (!row) return NextResponse.json({ error: 'Tidak ditemukan' }, { status: 404 })
-  if (row.id_po || row.id_po_masak || row.id_po_fotografer || row.id_po_dekorasi) {
+  if (row.id_po || row.id_po_masak || row.id_po_lainnya) {
     return NextResponse.json({ error: 'Pengeluaran PO tidak disync dari sini' }, { status: 400 })
   }
   if (auth.role !== 'finance' && row.created_by !== auth.userId) {

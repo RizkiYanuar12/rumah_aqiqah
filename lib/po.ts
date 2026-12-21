@@ -1,25 +1,26 @@
 import 'server-only'
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { normKategori, pilihHargaHppKomponen, tanggalAcuan, type HppPriceRow } from './hpp-types'
+import { kategoriBisnisKomponen, normKategori, pilihHargaHppKomponen, tanggalAcuan, type HppPriceRow } from './hpp-types'
 import {
   gabungKeteranganOlahan,
   KONFIG_PO,
   nomorPo,
   totalPo,
   type JenisPo,
+  type JenisPoTampil,
   type PoItem,
 } from './po-konfigurasi'
 
 export { nomorPo, totalPo } from './po-konfigurasi'
-export type { JenisPo, PoItem } from './po-konfigurasi'
+export type { JenisPo, JenisPoTampil, PoItem } from './po-konfigurasi'
 
 export type PoData = {
   no_po: string | null
   nama_vendor: number | null
   nama_vendor_label?: string
-  rekening: string | null
   tgl_eksekusi: string | null
   kota: string | null
+  label?: string | null
   items: PoItem[]
 }
 
@@ -32,13 +33,16 @@ export type PoRow = PoData & {
   nama_customer: string | null
 }
 
+// Baris PO dari semua jenis, ditandai kategorinya untuk daftar gabungan.
+export type PoRowKategori = PoRow & { jenis: JenisPoTampil }
+
 type ClosingEmbed = { nama_customer: string | null } | { nama_customer: string | null }[] | null
 
 type OrderPo = {
   id_pesanan: number
   id_lokasi: string | null
   closing: ClosingEmbed
-  waktu_kirim: string | null
+  jadwal_kirim: string | null
   waktu_penyembelihan: string | null
   tanggal_transaksi: string | null
   closing_id: string | number | null
@@ -50,6 +54,7 @@ type HewanRow = {
   kategori_komponen: string | null
   hpp_components_id: string | null
   jenis: string | null
+  tipe: string | null
   qty: number | null
   hpp_satuan: number | null
 }
@@ -63,25 +68,13 @@ const HARIAN = new Intl.DateTimeFormat('en-CA', {
   month: '2-digit',
   day: '2-digit',
 })
-const JAM = new Intl.DateTimeFormat('en-GB', {
-  timeZone: 'Asia/Jakarta',
-  hour: '2-digit',
-  minute: '2-digit',
-  second: '2-digit',
-  hour12: false,
-})
-
 export const tanggalWib = (iso?: string | null): string | null =>
   !iso || isNaN(+new Date(iso)) ? null : HARIAN.format(new Date(iso))
-
-const jamWib = (iso?: string | null): string | null =>
-  !iso || isNaN(+new Date(iso)) ? null : JAM.format(new Date(iso))
 
 const toPoData = (r: Record<string, unknown>): PoData => ({
   no_po: (r.no_po as string | null) ?? null,
   nama_vendor: r.nama_vendor == null ? null : Number(r.nama_vendor),
   nama_vendor_label: (r.nama_vendor_label as string | undefined) ?? undefined,
-  rekening: (r.rekening as string | null) ?? null,
   tgl_eksekusi: (r.tgl_eksekusi as string | null) ?? null,
   kota: (r.kota as string | null) ?? null,
   items: Array.isArray(r.items) ? (r.items as PoItem[]) : [],
@@ -113,7 +106,7 @@ async function namaVendor(admin: SupabaseClient, jenis: JenisPo, id: number | nu
 async function bacaOrderPo(admin: SupabaseClient, orderId: number): Promise<OrderPo | null> {
   const { data } = await admin
     .from('orders')
-    .select('id_pesanan,id_lokasi,closing(nama_customer),waktu_kirim,waktu_penyembelihan,tanggal_transaksi,closing_id')
+    .select('id_pesanan,id_lokasi,closing(nama_customer),jadwal_kirim,waktu_penyembelihan,tanggal_transaksi,closing_id')
     .eq('id_pesanan', orderId)
     .maybeSingle()
   return (data as OrderPo | null) ?? null
@@ -136,10 +129,12 @@ async function komponenOrder(admin: SupabaseClient, ids: string[], kategori: str
   if (!ids.length) return []
   const { data } = await admin
     .from('order_line_components')
-    .select('id_baris,nama_komponen,kategori_komponen,hpp_components_id,jenis,qty,hpp_satuan')
+    .select('id_baris,nama_komponen,kategori_komponen,hpp_components_id,jenis,tipe,qty,hpp_satuan')
     .in('id_baris', ids)
   const filter = new Set(kategori.map(normKategori))
-  return ((data ?? []) as HewanRow[]).filter((r) => filter.has(normKategori(r.kategori_komponen)))
+  return ((data ?? []) as HewanRow[]).filter((r) =>
+    filter.has(kategoriBisnisKomponen(r.kategori_komponen, r.nama_komponen)),
+  )
 }
 
 // Harga PO final: master HPP yang berlaku pada tanggal transaksi, fallback snapshot order.
@@ -153,7 +148,7 @@ async function hargaFinalPo(
   if (!order.id_lokasi) return fallback
   const ids = [...new Set(komponen.map((h) => h.hpp_components_id).filter((id): id is string => !!id))]
   if (!ids.length) return fallback
-  const tanggal = tanggalAcuan(order.tanggal_transaksi ?? order.waktu_kirim ?? undefined)
+  const tanggal = tanggalAcuan(order.tanggal_transaksi ?? order.jadwal_kirim ?? undefined)
   const { data } = await admin
     .from('hpp_components_price')
     .select('hpp_components_id,jenis,tipe,hpp_satuan,harga_jual,berlaku_mulai,berlaku_sampai')
@@ -168,7 +163,8 @@ async function hargaFinalPo(
       tanggal,
       h.kategori_komponen ?? '',
       h.jenis ?? '',
-      tipeByBaris.get(h.id_baris) ?? '',
+      // Varian per baris komponen menang atas tipe paket (satu order bisa A+B).
+      String(h.tipe ?? '').trim() || tipeByBaris.get(h.id_baris) || '',
     )
     return master > 0 ? master : fallback[i]
   })
@@ -229,21 +225,18 @@ export async function pratinjauPo(jenis: JenisPo, admin: SupabaseClient, orderId
   ])
   const harga = await hargaFinalPo(admin, order, komponen, tipeByBaris)
 
-  const jam_kirim = jamWib(order.waktu_kirim)
-  const tgl = tanggalWib(order.waktu_penyembelihan ?? order.tanggal_transaksi ?? order.waktu_kirim)
+  const tgl = tanggalWib(order.waktu_penyembelihan ?? order.tanggal_transaksi ?? order.jadwal_kirim)
   const preview: PoData = {
     no_po: null,
     nama_vendor: null,
-    rekening: null,
     tgl_eksekusi: tgl,
     kota: (lokasi as { nama?: string } | null)?.nama ?? null,
     items: komponen.map((h, i) => ({
       nama_customer: namaClosing(order.closing),
       item: h.nama_komponen ?? cfg.label,
       tgl_penyembelihan: tgl,
-      tgl_kirim: tanggalWib(order.waktu_kirim),
+      tgl_kirim: tanggalWib(order.jadwal_kirim),
       keterangan: jenis === 'masak' ? (olahan.get(h.id_baris) ?? null) : keterangan,
-      jam_kirim,
       harga: harga[i],
       qty: Number(h.qty ?? 0),
     })),
@@ -298,7 +291,7 @@ export async function simpanPo(
   jenis: JenisPo,
   admin: SupabaseClient,
   orderId: number,
-  input: { nama_vendor: number; rekening: string | null; keterangan?: unknown },
+  input: { nama_vendor: number; keterangan?: unknown },
   userId: string,
 ): Promise<{ po?: PoData; error?: string }> {
   const p = await pratinjauPo(jenis, admin, orderId)
@@ -313,7 +306,7 @@ export async function simpanPo(
   if (!tgl) return { error: 'Tanggal eksekusi tidak tersedia' }
 
   let items = p.preview.items
-  if ((jenis === 'masak' || jenis === 'dekorasi' || jenis === 'fotografer') && input.keterangan !== undefined) {
+  if (jenis === 'masak' && input.keterangan !== undefined) {
     const ket = input.keterangan
     if (!Array.isArray(ket) || ket.some((k) => typeof k !== 'string' || k.length > 500)) {
       return { error: 'Keterangan tidak valid (maks 500 karakter per baris)' }
@@ -333,7 +326,6 @@ export async function simpanPo(
         id_pesanan: orderId,
         no_po: p.po?.no_po ?? nomorPo(tgl, orderId, jenis),
         nama_vendor: idVendor,
-        rekening: input.rekening?.trim() || null,
         tgl_eksekusi: tgl,
         kota: p.preview.kota,
         items,
@@ -413,7 +405,7 @@ export async function listPo(jenis: JenisPo, admin: SupabaseClient): Promise<PoR
   const { data } = await admin
     .from(KONFIG_PO[jenis].tabel)
     .select(
-      'id,id_pesanan,no_po,nama_vendor,rekening,status,paid_at,tgl_eksekusi,kota,items,created_at,orders!inner(id_lokasi,closing(nama_customer))',
+      'id,id_pesanan,no_po,nama_vendor,status,paid_at,tgl_eksekusi,kota,items,created_at,orders!inner(id_lokasi,closing(nama_customer))',
     )
     .order('created_at', { ascending: false })
 

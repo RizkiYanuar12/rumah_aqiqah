@@ -1,18 +1,18 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import Image from 'next/image'
 import { Download, X } from 'lucide-react'
-import { fmtDate, fmtRp } from '@/lib/utils/format'
-import type { JenisPo, PoData, PoItem } from '@/lib/po'
+import { fmtRp } from '@/lib/utils/format'
+import type { JenisPoTampil, PoData, PoItem } from '@/lib/po'
+import { vendorCocokItems } from '@/lib/hpp-types'
 
-const LABEL: Record<JenisPo, string> = {
+const LABEL: Record<JenisPoTampil, string> = {
   hewan: 'Hewan',
   masak: 'Masak',
-  dekorasi: 'Dekorasi',
-  fotografer: 'Fotografer',
+  lainnya: 'Lainnya',
 }
-const EDIT_KETERANGAN = new Set<JenisPo>(['hewan', 'masak', 'dekorasi', 'fotografer'])
+const EDIT_KETERANGAN = new Set<JenisPoTampil>(['hewan', 'masak', 'lainnya'])
 
 const fmtTanggalPo = (iso: string | null | undefined) =>
   !iso || isNaN(+new Date(iso))
@@ -35,27 +35,71 @@ export default function PoDokumen({
 }: {
   data: PoData
   orderId?: number
-  jenis?: JenisPo
+  jenis?: JenisPoTampil
   onClose: () => void
   onSaved?: () => void
 }) {
   const editable = orderId != null
+  const lainnya = jenis === 'lainnya'
   const [vendor, setVendor] = useState(String(data.nama_vendor ?? ''))
-  const [vendorOptions, setVendorOptions] = useState<{ id: number; nama: string }[]>([])
-  const [rekening, setRekening] = useState(data.rekening ?? '')
+  const [vendorOptions, setVendorOptions] = useState<
+    { id: number; nama: string; privileges?: string[] }[]
+  >([])
+  const [khusus, setKhusus] = useState<string[]>([])
   const [noPo, setNoPo] = useState(data.no_po)
-  const [items] = useState<PoItem[]>(data.items)
+  const [tglEksekusi, setTglEksekusi] = useState(data.tgl_eksekusi)
+  const [items, setItems] = useState<PoItem[]>(data.items)
   const [keterangan, setKeterangan] = useState<string[]>(data.items.map((it) => it.keterangan ?? ''))
+  // PO Lainnya memakai peta per id_baris karena daftar item bisa dimuat ulang per vendor.
+  const [pilih, setPilih] = useState<Record<string, boolean>>(() =>
+    Object.fromEntries(data.items.map((it) => [it.id_baris ?? '', it.dipilih ?? true])),
+  )
+  const [ketMap, setKetMap] = useState<Record<string, string>>(() =>
+    Object.fromEntries(data.items.map((it) => [it.id_baris ?? '', it.keterangan ?? ''])),
+  )
+  const [label, setLabel] = useState(data.label ?? '')
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const hargaKosong = items.some((it) => Number(it.harga) <= 0)
+
+  const tabelItems = lainnya ? items.filter((it) => it.id_baris && pilih[it.id_baris]) : items
+  const hargaKosong = tabelItems.some((it) => Number(it.harga) <= 0)
+
+  const khususSet = useMemo(() => new Set(khusus), [khusus])
+  const dibutuhkan = useMemo(
+    () =>
+      new Set(
+        items
+          .filter((it) => it.id_baris && pilih[it.id_baris])
+          .map((it) => it.po_privilege)
+          .filter((p): p is string => Boolean(p)),
+      ),
+    [items, pilih],
+  )
+  const adaUmum = useMemo(
+    () => items.some((it) => it.id_baris && pilih[it.id_baris] && !it.po_privilege),
+    [items, pilih],
+  )
+  const vendorOptionsTampil = useMemo(
+    () =>
+      vendorOptions.filter((o) =>
+        vendorCocokItems(o.privileges ?? [], dibutuhkan, adaUmum, khususSet),
+      ),
+    [vendorOptions, dibutuhkan, adaUmum, khususSet],
+  )
+  const vendorCocokTerpilih = vendorOptionsTampil.some((o) => o.id === Number(vendor))
+
+  const bisaSimpan = lainnya
+    ? !!Number(vendor) && vendorCocokTerpilih && !saving && !hargaKosong && (tabelItems.length > 0 || !!noPo)
+    : !!Number(vendor) && !saving && !hargaKosong && items.length > 0
 
   useEffect(() => {
     let aktif = true
-    fetch(`/api/vendor?jenis=${jenis}`)
+    fetch(`/api/vendor?jenis=${jenis}${lainnya && orderId != null ? `&orderId=${orderId}` : ''}`)
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error('Gagal memuat vendor'))))
-      .then((j: { items?: { id: number; nama: string }[] }) => {
-        if (aktif) setVendorOptions(j.items ?? [])
+      .then((j: { items?: { id: number; nama: string; privileges?: string[] }[]; khusus?: string[] }) => {
+        if (!aktif) return
+        setVendorOptions(j.items ?? [])
+        setKhusus(j.khusus ?? [])
       })
       .catch(() => {
         if (aktif) setError('Gagal memuat daftar vendor')
@@ -63,19 +107,45 @@ export default function PoDokumen({
     return () => {
       aktif = false
     }
-  }, [jenis])
+  }, [jenis, lainnya, orderId])
+
+
+  // Saat vendor berganti di mode Lainnya, muat PO tersimpan/status kunci vendor itu.
+  useEffect(() => {
+    if (!lainnya || orderId == null || !vendor) return
+    let aktif = true
+    fetch(`/api/orders/${orderId}/po-lainnya?vendor=${vendor}`)
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error('gagal'))))
+      .then((j: { preview?: PoData }) => {
+        if (!aktif || !j.preview) return
+        const p = j.preview
+        setItems(p.items)
+        setPilih(Object.fromEntries(p.items.map((it) => [it.id_baris ?? '', it.dipilih ?? false])))
+        setKetMap(Object.fromEntries(p.items.map((it) => [it.id_baris ?? '', it.keterangan ?? ''])))
+        setNoPo(p.no_po)
+        setLabel(p.label ?? '')
+        setTglEksekusi(p.tgl_eksekusi)
+      })
+      .catch(() => {
+        if (aktif) setError('Gagal memuat PO vendor')
+      })
+    return () => {
+      aktif = false
+    }
+  }, [lainnya, orderId, vendor])
 
   // Judul dokumen PO harus update
   useEffect(() => {
     const judulAwal = document.title
     const nama = data.items?.[0]?.nama_customer?.replace(/[\\/:*?"<>|]/g, '').trim() || noPo || 'PO'
-    document.title = `PO ${LABEL[jenis]} - ${nama}.pdf`
+    const jenisJudul = lainnya ? label || 'Lainnya' : LABEL[jenis]
+    document.title = `PO ${jenisJudul} - ${nama}.pdf`
     return () => {
       document.title = judulAwal
     }
-  }, [jenis, data.items, noPo])
+  }, [jenis, lainnya, label, data.items, noPo])
 
-  const total = items.reduce((s, it) => s + Number(it.harga) * Number(it.qty), 0)
+  const total = tabelItems.reduce((s, it) => s + Number(it.harga) * Number(it.qty), 0)
   const vendorNama =
     vendorOptions.find((o) => o.id === Number(vendor))?.nama || data.nama_vendor_label || '-'
 
@@ -83,19 +153,30 @@ export default function PoDokumen({
     if (!editable || hargaKosong) return
     setSaving(true)
     setError(null)
+    const body = lainnya
+      ? {
+          id_vendor: Number(vendor),
+          label,
+          id_baris: tabelItems.map((it) => it.id_baris),
+          keterangan: tabelItems.map((it) => ketMap[it.id_baris ?? ''] ?? ''),
+        }
+      : {
+          nama_vendor: Number(vendor),
+          ...(EDIT_KETERANGAN.has(jenis) ? { keterangan } : {}),
+        }
     const res = await fetch(`/api/orders/${orderId}/po-${jenis}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        nama_vendor: Number(vendor),
-        rekening,
-        ...(EDIT_KETERANGAN.has(jenis) ? { keterangan } : {}),
-      }),
+      body: JSON.stringify(body),
     })
     const json = await res.json().catch(() => ({}))
     setSaving(false)
     if (!res.ok) {
       setError(json?.error ?? 'Gagal menyimpan PO')
+      return
+    }
+    if (json.deleted) {
+      onClose()
       return
     }
     setNoPo(json.po?.no_po ?? noPo)
@@ -117,8 +198,7 @@ export default function PoDokumen({
         data-cetak
         data-po-hewan={jenis === 'hewan' ? true : undefined}
         data-po-masak={jenis === 'masak' ? true : undefined}
-        data-po-dekorasi={jenis === 'dekorasi' ? true : undefined}
-        data-po-fotografer={jenis === 'fotografer' ? true : undefined}
+        data-po-lainnya={lainnya ? true : undefined}
         className="max-h-[92vh] w-[min(900px,95vw)] overflow-y-auto rounded-xl border bg-white text-neutral-900 shadow-2xl"
       >
         <div className="no-print sticky top-0 z-10 flex flex-wrap items-center justify-between gap-3 border-b bg-white px-5 py-3">
@@ -128,7 +208,7 @@ export default function PoDokumen({
               <button
                 type="button"
                 onClick={simpan}
-                disabled={saving || hargaKosong || !Number(vendor) || !items.length}
+                disabled={!bisaSimpan}
                 className="inline-flex min-h-11 items-center justify-center rounded-lg border border-brand px-3 text-sm font-semibold text-brand hover:bg-brand/5 focus-visible:ring-2 focus-visible:ring-emas focus-visible:outline-none disabled:opacity-50"
               >
                 {saving ? 'Menyimpan…' : 'Simpan'}
@@ -173,10 +253,10 @@ export default function PoDokumen({
 
           <div className="mt-4 flex flex-wrap justify-between gap-x-8 gap-y-1">
             <div className="space-y-1">
-              <div className="flex items-end gap-1">
-                <span className="w-28 shrink-0 text-neutral-600">Nama Vendor</span>
-                <span className="min-w-0 flex-1 font-medium">
-                  :{' '}
+              <div className="grid grid-cols-[7rem_1rem_minmax(0,1fr)] items-center gap-1">
+                <span className="text-neutral-600">Nama Vendor</span>
+                <span className="text-neutral-600">:</span>
+                <span className="min-w-0 font-medium">
                   {editable ? (
                     <select
                       value={vendor}
@@ -184,89 +264,145 @@ export default function PoDokumen({
                       aria-label="Nama vendor"
                       className="w-full border-b border-dotted border-neutral-500 bg-transparent px-1 py-0.5 font-medium focus:outline-none"
                     >
-                      <option value="">Pilih vendor {LABEL[jenis].toLowerCase()}…</option>
-                      {vendorOptions.map((o) => (
+                      <option value="">Pilih vendor{lainnya ? '' : ` ${LABEL[jenis].toLowerCase()}`}…</option>
+                      {vendorOptionsTampil.map((o) => (
                         <option key={o.id} value={o.id}>
                           {o.nama}
+                          {lainnya && o.privileges?.length
+                            ? ` — ${o.privileges.join(', ')}`
+                            : ''}
                         </option>
                       ))}
+                      {vendor && !vendorCocokTerpilih && (
+                        <option value={vendor}>{vendorNama} (tidak cocok dengan item)</option>
+                      )}
                     </select>
                   ) : (
                     vendorNama
                   )}
-                </span>
-              </div>
-              <div className="flex items-end gap-1">
-                <span className="w-28 shrink-0 text-neutral-600">Rekening</span>
-                <span className="min-w-0 flex-1 font-medium">
-                  :{' '}
-                  {editable ? (
-                    <input
-                      value={rekening}
-                      onChange={(e) => setRekening(e.target.value)}
-                      placeholder="Nomor rekening / bank"
-                      aria-label="Rekening vendor"
-                      className="w-full border-b border-dotted border-neutral-500 bg-transparent px-1 py-0.5 font-medium focus:outline-none"
-                    />
-                  ) : (
-                    rekening || '-'
+                  {editable && vendor && !vendorCocokTerpilih && (
+                    <p className="mt-0.5 text-[11px] text-amber-700">
+                      Vendor tidak cocok dengan item yang dicentang.
+                    </p>
                   )}
                 </span>
               </div>
+              {lainnya && (
+                <div className="grid grid-cols-[7rem_1rem_minmax(0,1fr)] items-center gap-1">
+                  <span className="text-neutral-600">Keperluan</span>
+                  <span className="text-neutral-600">:</span>
+                  <span className="min-w-0 font-medium">
+                    {editable ? (
+                      <textarea
+                        rows={1}
+                        value={label}
+                        onChange={(e) => setLabel(e.target.value)}
+                        placeholder="Buah / Snack Box / …"
+                        aria-label="Keperluan PO"
+                        className="w-full resize-none border-b border-dotted border-neutral-500 bg-transparent px-1 py-0.5 font-medium focus:outline-none [field-sizing:content]"
+                      />
+                    ) : (
+                      label || '-'
+                    )}
+                  </span>
+                </div>
+              )}
             </div>
             <div className="space-y-1">
-              <div className="flex gap-1">
-                <span className="w-24 shrink-0 text-neutral-600">Tgl. Eksekusi</span>
-                <span className="font-medium tabular-nums">: {fmtTanggalPo(data.tgl_eksekusi)}</span>
+              <div className="grid grid-cols-[6.5rem_1rem_minmax(0,1fr)] items-center gap-1">
+                <span className="text-neutral-600">Tgl. Eksekusi</span>
+                <span className="text-neutral-600">:</span>
+                <span className="font-medium tabular-nums">{fmtTanggalPo(tglEksekusi)}</span>
               </div>
-              <div className="flex gap-1">
-                <span className="w-24 shrink-0 text-neutral-600">ID PO</span>
-                <span className="font-medium tabular-nums">: {noPo ?? '-'}</span>
+              <div className="grid grid-cols-[6.5rem_1rem_minmax(0,1fr)] items-center gap-1">
+                <span className="text-neutral-600">ID PO</span>
+                <span className="text-neutral-600">:</span>
+                <span className="font-medium tabular-nums">{noPo ?? '-'}</span>
               </div>
             </div>
           </div>
 
+          {lainnya && editable && (
+            <div className="no-print mt-4 rounded-lg border border-neutral-300 p-3">
+              <p className="mb-2 text-xs font-semibold text-neutral-600">
+                Pilih item untuk PO ini
+              </p>
+              <div className="space-y-1.5">
+                {items.map((it) => {
+                  const kunci = it.id_baris ?? ''
+                  const tidakCocokVendor = !!it.tidak_cocok_vendor
+                  const terkunci = !!it.terkunci_vendor || (tidakCocokVendor && !pilih[kunci])
+                  return (
+                    <label
+                      key={kunci}
+                      className={`flex flex-wrap items-center gap-2 text-[12px] ${terkunci ? 'opacity-60' : ''}`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={!!pilih[kunci]}
+                        disabled={terkunci}
+                        onChange={(e) =>
+                          setPilih((p) => ({ ...p, [kunci]: e.target.checked }))
+                        }
+                      />
+                      <span className="font-medium">{it.item}</span>
+                      <span className="text-neutral-500">{it.qty}x</span>
+                      <span className="tabular-nums">
+                        {Number(it.harga) > 0 ? fmtRp(it.harga) : '-'}
+                      </span>
+                      {terkunci && (
+                        <span className="text-amber-700">· sudah di PO {it.terkunci_vendor}</span>
+                      )}
+                      {tidakCocokVendor && !it.terkunci_vendor && (
+                        <span className="text-amber-700">Butuh privilege {it.po_privilege}</span>
+                      )}
+                    </label>
+                  )
+                })}
+                {!items.length && (
+                  <p className="text-[12px] text-neutral-500">Belum ada item untuk PO Lainnya.</p>
+                )}
+              </div>
+            </div>
+          )}
+
           <table className="mt-5 w-full border-collapse text-[12px]">
             <thead>
               <tr className="bg-neutral-100">
-                <th className="border border-neutral-400 px-2 py-1 text-center font-semibold">No</th>
+                <th className="border border-neutral-400 px-2 py-1 text-center font-semibold">No.</th>
                 <th className="border border-neutral-400 px-2 py-1 text-center font-semibold">Nama Customer</th>
                 <th className="border border-neutral-400 px-2 py-1 text-center font-semibold">Item</th>
                 <th className="border border-neutral-400 px-2 py-1 text-center font-semibold">Keterangan</th>
-                <th className="border border-neutral-400 px-2 py-1 text-center font-semibold">Jam Kirim</th>
                 <th className="border border-neutral-400 px-2 py-1 text-center font-semibold">Harga</th>
                 <th className="border border-neutral-400 px-2 py-1 text-center font-semibold">Qty</th>
                 <th className="border border-neutral-400 px-2 py-1 text-center font-semibold">Subtotal</th>
               </tr>
             </thead>
             <tbody>
-              {items.length ? (
-                items.map((it, i) => (
-                  <tr key={i}>
+              {tabelItems.length ? (
+                tabelItems.map((it, i) => (
+                  <tr key={it.id_baris ?? i}>
                     <td className="border border-neutral-300 px-2 py-1.5 text-center tabular-nums">{i + 1}</td>
                     <td className="border border-neutral-300 px-2 py-1.5">{it.nama_customer ?? '-'}</td>
                     <td className="border border-neutral-300 px-2 py-1.5">{it.item}</td>
                     <td className="border border-neutral-300 px-2 py-1.5">
                       {editable && EDIT_KETERANGAN.has(jenis) ? (
-                        <input
-                          value={keterangan[i] ?? ''}
+                        <textarea
+                          rows={1}
+                          value={lainnya ? (ketMap[it.id_baris ?? ''] ?? '') : (keterangan[i] ?? '')}
                           onChange={(e) =>
-                            setKeterangan((prev) => prev.map((v, j) => (j === i ? e.target.value : v)))
+                            lainnya
+                              ? setKetMap((prev) => ({ ...prev, [it.id_baris ?? '']: e.target.value }))
+                              : setKeterangan((prev) => prev.map((v, j) => (j === i ? e.target.value : v)))
                           }
                           maxLength={500}
                           placeholder="-"
                           aria-label={`Keterangan ${it.item}`}
-                          className="w-full min-w-30 bg-transparent focus:outline-none"
+                          className="block w-full min-w-30 resize-none bg-transparent focus:outline-none [field-sizing:content]"
                         />
                       ) : (
                         (it.keterangan ?? '-')
                       )}
-                    </td>
-                    <td className="border border-neutral-300 px-2 py-1.5 text-center whitespace-nowrap tabular-nums">
-                      {it.jam_kirim ?? '-'}
-                      <span className="block text-[10px] text-neutral-500">
-                        {fmtDate(jenis === 'hewan' ? it.tgl_penyembelihan : it.tgl_kirim)}
-                      </span>
                     </td>
                     <td className="border border-neutral-300 px-2 py-1.5 text-right whitespace-nowrap tabular-nums">
                       {Number(it.harga) > 0 ? fmtRp(it.harga) : '-'}
@@ -279,15 +415,17 @@ export default function PoDokumen({
                 ))
               ) : (
                 <tr>
-                  <td colSpan={8} className="border border-neutral-300 px-2 py-2 text-center text-neutral-500">
-                    Order ini belum punya komponen {LABEL[jenis].toLowerCase()}.
+                  <td colSpan={7} className="border border-neutral-300 px-2 py-2 text-center text-neutral-500">
+                    {lainnya
+                      ? 'Belum ada add-on dipilih.'
+                      : `Order ini belum punya komponen ${LABEL[jenis].toLowerCase()}.`}
                   </td>
                 </tr>
               )}
             </tbody>
             <tfoot>
               <tr className="bg-neutral-100">
-                <td colSpan={7} className="border border-neutral-400 px-2 py-2 text-center text-lg font-bold">
+                <td colSpan={6} className="border border-neutral-400 px-2 py-2 text-center text-lg font-bold">
                   Total
                 </td>
                 <td className="border border-neutral-400 px-2 py-2 text-right font-bold whitespace-nowrap tabular-nums">
@@ -299,7 +437,7 @@ export default function PoDokumen({
 
           {editable && hargaKosong && (
             <p role="alert" className="no-print mt-3 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-800">
-              Harga beli belum tersedia untuk semua item pada tanggal transaksi. PO tidak bisa disimpan.
+              Harga beli belum tersedia untuk semua item. PO tidak bisa disimpan.
             </p>
           )}
           {error && (
@@ -315,7 +453,7 @@ export default function PoDokumen({
             </div>
             <div className="text-center">
               <p className="text-right">
-                {data.kota ?? '-'}, {fmtTanggalPo(data.tgl_eksekusi)}
+                {data.kota ?? '-'}, {fmtTanggalPo(tglEksekusi)}
               </p>
               <p className="mt-1">Petugas</p>
               <p className="mt-12 border-t border-neutral-500 px-8 pt-1">&nbsp;</p>

@@ -29,21 +29,17 @@ export default function EditorResep({
 }) {
   const router = useRouter()
   const [qty, setQty] = useState<Record<string, string>>(() =>
-    Object.fromEntries(rows.map((r) => [r.hpp_components_id, String(r.qty)])),
+    Object.fromEntries(rows.map((r) => [r.id, String(r.qty)])),
   )
   const [prevRows, setPrevRows] = useState(rows)
   if (prevRows !== rows) {
     setPrevRows(rows)
-    setQty((lama) =>
-      Object.fromEntries(
-        rows.map((r) => [r.hpp_components_id, lama[r.hpp_components_id] ?? String(r.qty)]),
-      ),
-    )
+    setQty((lama) => Object.fromEntries(rows.map((r) => [r.id, lama[r.id] ?? String(r.qty)])))
   }
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
 
-  const ubahan = rows.filter((r) => (qty[r.hpp_components_id] ?? '') !== String(r.qty))
+  const ubahan = rows.filter((r) => (qty[r.id] ?? '') !== String(r.qty))
   const kotor = ubahan.length > 0
   const qLokasi = lokasi ? `?lokasi=${encodeURIComponent(lokasi)}` : ''
   const rinci = [group.tipe && `Tipe ${group.tipe}`, group.anak, group.jenis]
@@ -57,7 +53,7 @@ export default function EditorResep({
 
   const batal = () => {
     setErr('')
-    setQty(Object.fromEntries(rows.map((r) => [r.hpp_components_id, String(r.qty)])))
+    setQty(Object.fromEntries(rows.map((r) => [r.id, String(r.qty)])))
   }
 
   const simpan = async () => {
@@ -66,9 +62,10 @@ export default function EditorResep({
     setErr('')
     try {
       for (const r of ubahan) {
-        const nilai = Number(qty[r.hpp_components_id])
+        const nilai = Number(qty[r.id])
         if (!Number.isFinite(nilai) || nilai <= 0) throw new Error('Qty harus lebih dari 0')
         await kirimHpp('PATCH', {
+          id: r.id,
           id_paket: group.id_paket,
           hpp_components_id: r.hpp_components_id,
           qty: nilai,

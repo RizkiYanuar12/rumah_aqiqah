@@ -25,7 +25,7 @@ const ROLE_LABEL: Record<string, { code: string; label: string; desc: string }> 
 const NAV_GROUPS: { label: string; hrefs: string[] }[] = [
     { label: 'Penjualan', hrefs: ['/laporan-penjualan', '/laporan-penjualan/detail'] },
     { label: 'Transaksi & Order', hrefs: ['/closing', '/orders'] },
-    { label: 'Pengadaan & Dapur', hrefs: ['/orders/po-hewan', '/orders/po-masak', '/orders/po-dekorasi', '/orders/po-fotografer', '/resep', '/resep/harga-jual'] },
+    { label: 'Pengadaan & Dapur', hrefs: ['/orders/po', '/resep', '/resep/harga-jual', '/resep/addon'] },
     { label: 'Logistik & Stok', hrefs: ['/inventory/cabang', '/inventory/pergerakan', '/inventory/history'] },
     { label: 'Keuangan', hrefs: ['/keuangan/pengeluaran'] }
 ]
@@ -53,12 +53,10 @@ const DESKRIPSI: Record<string, string> = {
     '/laporan-penjualan/detail': 'Detail Penjualan per COA',
     '/closing': 'Daftar closing siap diteruskan ke CSO',
     '/orders': 'Monitoring status SPK & invoice',
-    '/orders/po-hewan': 'Purchase order hewan',
-    '/orders/po-masak': 'Purchase order masak',
-    '/orders/po-dekorasi': 'Purchase order dekorasi',
-    '/orders/po-fotografer': 'Purchase order fotografer',
+    '/orders/po': 'Purchase order & pelunasan vendor',
     '/resep': 'Paket & komposisi HPP',
     '/resep/harga-jual': 'Harga jual komponen',
+    '/resep/addon': 'Katalog add-on & upgrade',
     '/inventory/dashboard': 'Ringkasan stok',
     '/inventory/cabang': 'Kelola stok cabang dan ajukan restok',
     '/inventory/pergerakan': 'Riwayat pergerakan barang',

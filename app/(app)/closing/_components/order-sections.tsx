@@ -51,6 +51,8 @@ export type HppBarisCustom = {
   qty: number
   hpp_satuan: number
   harga_satuan: number
+  jenis: string
+  tipe: string
 }
 
 export type InventoryHit = {
@@ -90,6 +92,8 @@ export type CustomLine = {
   id: string
   nama: string
   qty: number
+  jenis: string
+  tipe: string
   harga: number
   ok: boolean
   error?: string
@@ -100,9 +104,23 @@ export type CustomSection = {
   porsi: number
   lines: CustomLine[]
   semua: { id: string; nama: string; kategori: string }[]
-  hitung: (id: string, porsi: number) => { ok: boolean; harga: number; error?: string }
-  onSimpan: (lines: { hpp_components_id: string; qty: number }[], porsi: number) => void
+  // Opsi tambah bervariasi: value = `id|jenis|tipe` (atau `id` untuk komponen unit).
+  varianOpsi: { kategori: string; label: string; value: string }[]
+  // Varian per baris: satu order boleh punya beberapa varian komponen yang sama.
+  tipeOpsi: string[]
+  jenisOpsi: string[]
+  tipeDefault: string
+  jenisDefault: string
+  hitung: (id: string, porsi: number, jenis: string, tipe: string) => { ok: boolean; harga: number; error?: string }
+  onSimpan: (lines: { hpp_components_id: string; qty: number; jenis: string; tipe: string }[], porsi: number) => void
   onReset: () => void
+}
+
+type BarisVarian = { id: string; jenis: string; tipe: string }
+const kunciBaris = (r: BarisVarian) => `${r.id}|${r.jenis}|${r.tipe}`
+// Satu baris per (komponen, jenis, tipe) agar key render unik.
+function unikBaris<T extends BarisVarian>(rows: T[]): T[] {
+  return [...new Map(rows.map((r) => [kunciBaris(r), r])).values()]
 }
 
 // Label opsi pilihan dari nama komponen: "Hewan Betina C" → "Betina",
@@ -114,6 +132,13 @@ export function labelKomponenPilihan(nama: string, grup: string): string {
   }
   const m = nama.match(/^Hewan\s+(\S+)/)
   return m ? m[1] : nama
+}
+
+function labelVarianHpp(r: { jenis: string; tipe: string }, kategori: string): string {
+  const k = normKategori(kategori)
+  if (k === 'HEWAN') return [r.jenis, r.tipe].filter(Boolean).join(' · ')
+  if (k === 'MASAKAN') return r.tipe
+  return ''
 }
 
 export const GOLD_BTN =
@@ -345,66 +370,145 @@ export function PaketSection({
   const [customOpen, setCustomOpen] = useState(false)
   const [draftPorsi, setDraftPorsi] = useState(1)
   const [draftPaketId, setDraftPaketId] = useState('')
-  const [draftRows, setDraftRows] = useState<{ id: string; qty: number }[]>([])
+  const [draftRows, setDraftRows] = useState<{ id: string; qty: number; jenis: string; tipe: string }[]>([])
   const [pilihBaru, setPilihBaru] = useState('')
+  const [petunjukVarian, setPetunjukVarian] = useState('')
 
   function bukaCustom(targetId?: string) {
     if (targetId && targetId !== value) onChange(targetId)
     const idAsal = targetId ?? value
     const paketAsal = utama.find((p) => p.id === idAsal)
     setDraftPaketId(idAsal)
+    const kategoriDari = (id: string) =>
+      normKategori(custom?.semua.find((x) => x.id === id)?.kategori)
     if (custom?.aktif && idAsal === value) {
-      setDraftRows(custom.lines.map((l) => ({ id: l.id, qty: l.qty })))
-      setDraftPorsi(Math.max(1, custom.porsi ?? 1))
+      const porsi = Math.max(1, custom.porsi ?? 1)
+      setDraftRows(
+        unikBaris(
+          custom.lines.map((l) => ({
+            id: l.id,
+            qty: kategoriDari(l.id) === 'NASIBOX' ? porsi : l.qty,
+            jenis: kategoriDari(l.id) === 'HEWAN' ? l.jenis || custom.jenisDefault : '',
+            tipe: l.tipe || custom.tipeDefault,
+          })),
+        ),
+      )
+      setDraftPorsi(porsi)
     } else {
       const rows = hppSemua?.find((h) => h.id_paket === idAsal)?.rows ?? []
-      setDraftRows(rows.map((r) => ({ id: r.hpp_components_id, qty: r.qty })))
-      setDraftPorsi(Math.max(1, paketAsal?.porsi ?? 1))
+      const porsi = Math.max(1, paketAsal?.porsi ?? 1)
+      setDraftRows(
+        unikBaris(
+          rows.map((r) => ({
+            id: r.hpp_components_id,
+            qty: kategoriDari(r.hpp_components_id) === 'NASIBOX' ? porsi : r.qty,
+            // Varian asli tiap baris komposisi dipertahankan (bukan default semua).
+            jenis:
+              kategoriDari(r.hpp_components_id) === 'HEWAN'
+                ? r.jenis || custom?.jenisDefault || ''
+                : '',
+            tipe: r.tipe || custom?.tipeDefault || paketAsal?.tipe || '',
+          })),
+        ),
+      )
+      setDraftPorsi(porsi)
     }
     setPilihBaru('')
+    setPetunjukVarian('')
     setCustomOpen(true)
   }
 
-  function tambahDraft(id: string) {
-    if (!id) return
+  function tambahDraft(value: string) {
+    if (!value) return
+    const [id, jenisPilih = '', tipePilih = ''] = value.split('|')
     const k = semuaKomponen.find((x) => x.id === id)
-    const qty = normKategori(k?.kategori) === 'NASIBOX' ? porsiDraft : 1
-    setDraftRows((prev) => (prev.some((r) => r.id === id) ? prev : [...prev, { id, qty }]))
+    const kategori = normKategori(k?.kategori)
+    const qty = kategori === 'NASIBOX' ? porsiDraft : 1
+    // NASIBOX tidak menampilkan varian; isi default agar lookup harga tetap punya tipe.
+    const jenis = jenisPilih || (kategori === 'HEWAN' ? (custom?.jenisDefault ?? '') : '')
+    const tipe = tipePilih || custom?.tipeDefault || ''
+    const baru = { id, qty, jenis, tipe }
+    if (draftRows.some((r) => kunciBaris(r) === kunciBaris(baru))) {
+      setPetunjukVarian('Varian ini sudah dipilih')
+      setPilihBaru('')
+      return
+    }
+    setPetunjukVarian('')
+    // Guard di updater: dua klik cepat sebelum re-render tidak menambah baris kembar.
+    setDraftRows((prev) => (prev.some((r) => kunciBaris(r) === kunciBaris(baru)) ? prev : [...prev, baru]))
     setPilihBaru('')
   }
 
-  // Nasi box dihitung per porsi: baris box yang belum diedit ikut porsi baru.
+  // Nasi box dihitung per porsi: qty baris box selalu mengikuti porsi.
   function ubahPorsi(n: number) {
     const next = Math.max(1, Math.floor(Number(n)) || 1)
     setDraftRows((prev) =>
       prev.map((r) => {
         const k = semuaKomponen.find((x) => x.id === r.id)
-        return normKategori(k?.kategori) === 'NASIBOX' && r.qty === draftPorsi ? { ...r, qty: next } : r
+        return normKategori(k?.kategori) === 'NASIBOX' ? { ...r, qty: next } : r
       }),
     )
     setDraftPorsi(next)
   }
 
-  function qtyDraft(id: string, n: number) {
+  const samaBaris = (r: { id: string; jenis: string; tipe: string }, id: string, jenis: string, tipe: string) =>
+    r.id === id && r.jenis === jenis && r.tipe === tipe
+
+  function qtyDraft(id: string, jenis: string, tipe: string, n: number) {
     const qty = Math.max(1, Math.floor(Number(n)) || 1)
-    setDraftRows((prev) => prev.map((r) => (r.id === id ? { ...r, qty } : r)))
+    setDraftRows((prev) => prev.map((r) => (samaBaris(r, id, jenis, tipe) ? { ...r, qty } : r)))
   }
 
-  function hapusDraft(id: string) {
-    setDraftRows((prev) => prev.filter((r) => r.id !== id))
+  function ubahVarian(id: string, jenis: string, tipe: string, patch: { jenis?: string; tipe?: string }) {
+    const idx = draftRows.findIndex((r) => samaBaris(r, id, jenis, tipe))
+    if (idx < 0) return
+    const baru = { ...draftRows[idx], ...patch }
+    // Tolak perubahan yang membuat dua baris identik; beri petunjuk, jangan hapus baris diam-diam.
+    if (draftRows.some((r, i) => i !== idx && kunciBaris(r) === kunciBaris(baru))) {
+      setPetunjukVarian('Varian ini sudah dipilih pada baris lain')
+      return
+    }
+    setPetunjukVarian('')
+    setDraftRows((prev) => {
+      const target = prev.find((r) => samaBaris(r, id, jenis, tipe))
+      if (!target) return prev
+      const next = { ...target, ...patch }
+      if (prev.some((r) => r !== target && kunciBaris(r) === kunciBaris(next))) return prev
+      return prev.map((r) => (r === target ? next : r))
+    })
+  }
+
+  function hapusDraft(id: string, jenis: string, tipe: string) {
+    setDraftRows((prev) => prev.filter((r) => !samaBaris(r, id, jenis, tipe)))
   }
 
   const semuaKomponen = custom?.semua ?? []
   const porsiDraft = Math.max(1, Math.floor(draftPorsi) || 1)
-  const draftLines = draftRows.map((r) => {
+  // Pertahanan terakhir: key render selalu unik walau state sempat kembar.
+  const draftRowsUnik = unikBaris(draftRows)
+  const draftLines = draftRowsUnik.map((r) => {
     const k = semuaKomponen.find((x) => x.id === r.id)
-    const h = custom?.hitung(r.id, porsiDraft) ?? { ok: false, harga: 0, error: 'Harga belum tersedia' }
-    return { id: r.id, nama: k?.nama ?? 'Komponen', qty: r.qty, harga: h.harga, ok: h.ok, error: h.error }
+    const h = custom?.hitung(r.id, porsiDraft, r.jenis, r.tipe) ?? {
+      ok: false,
+      harga: 0,
+      error: 'Harga belum tersedia',
+    }
+    return {
+      id: r.id,
+      nama: k?.nama ?? 'Komponen',
+      kategori: k?.kategori ?? '',
+      qty: r.qty,
+      jenis: r.jenis,
+      tipe: r.tipe,
+      harga: h.harga,
+      ok: h.ok,
+      error: h.error,
+    }
   })
   const draftTotal = draftLines.reduce((s, l) => s + l.harga * l.qty, 0)
   const draftValid = draftLines.length > 0 && draftLines.every((l) => l.ok)
-  const opsiTambah = semuaKomponen.filter((k) => !draftRows.some((r) => r.id === k.id))
-  const kategoriOpsi = [...new Set(opsiTambah.map((k) => k.kategori))]
+  const varianOpsi = custom?.varianOpsi ?? []
+  const kategoriVarian = [...new Set(varianOpsi.map((v) => v.kategori))]
   const draftPaket = utama.find((p) => p.id === draftPaketId)
   const draftHarga = Number(draftPaket?.harga ?? 0)
   const draftAtribut = draftPaket
@@ -412,10 +516,9 @@ export function PaketSection({
         (a): a is string => Boolean(a),
       )
     : []
-  const adaNasiBox = draftRows.some(
+  const adaNasiBox = draftRowsUnik.some(
     (r) => normKategori(semuaKomponen.find((k) => k.id === r.id)?.kategori) === 'NASIBOX',
   )
-  const selisih = draftTotal - draftHarga
   const customTotal = (custom?.lines ?? []).reduce((s, l) => s + l.harga * l.qty, 0)
   const customTanpaHewan = (custom?.lines ?? []).length > 0 && !(custom?.lines ?? []).some((l) => {
     const k = semuaKomponen.find((x) => x.id === l.id)
@@ -437,7 +540,7 @@ export function PaketSection({
   return (
     <Card>
       <CardHeader className="text-base font-semibold text-maroon">
-        Paket utama <span className="text-brand">*</span>
+         <span className="text-brand"> Paket utama *</span>
       </CardHeader>
       <CardContent className="grid gap-3">
         <div className="rounded-xl border bg-muted/20 p-3">
@@ -513,7 +616,7 @@ export function PaketSection({
             <div className="border-t border-emas/30 px-3 py-1.5">
               <ul className="divide-y divide-emas/20 text-sm">
                 {custom.lines.map((l) => (
-                  <li key={l.id} className="flex flex-wrap items-baseline gap-x-2 py-1">
+                  <li key={`${l.id}|${l.jenis}|${l.tipe}`} className="flex flex-wrap items-baseline gap-x-2 py-1">
                     <span className="font-medium">{l.nama}</span>
                     <span className="text-muted-foreground tabular-nums">× {fmtNum(l.qty)}</span>
                     <span className="ml-auto tabular-nums">{fmtRp(l.harga * l.qty)}</span>
@@ -802,17 +905,21 @@ export function PaketSection({
                 </p>
               </div>
               <ul className="mt-1.5 divide-y divide-border/60 text-sm">
-                {rows.map((r) => (
-                  <li key={r.hpp_components_id} className="flex flex-wrap items-baseline gap-x-2 py-1">
-                    <span className="font-medium">{r.nama_komponen}</span>
-                    <span className="text-muted-foreground tabular-nums">× {fmtNum(r.qty)}</span>
-                    <span className="ml-auto text-xs text-muted-foreground tabular-nums">
-                      jual {fmtRp(r.harga_satuan)}
-                    </span>
-                    <span className="font-medium tabular-nums">{fmtRp(r.hpp_satuan)}</span>
-                    {!r.hpp_satuan && <span className="text-xs text-amber-700">HPP belum diset</span>}
-                  </li>
-                ))}
+                {rows.map((r) => {
+                  const varian = labelVarianHpp(r, semuaKomponen.find((x) => x.id === r.hpp_components_id)?.kategori ?? '')
+                  return (
+                    <li key={`${r.hpp_components_id}|${r.jenis}|${r.tipe}`} className="flex flex-wrap items-baseline gap-x-2 py-1">
+                      <span className="font-medium">{r.nama_komponen}</span>
+                      {varian && <span className="text-xs text-muted-foreground">{varian}</span>}
+                      <span className="text-muted-foreground tabular-nums">× {fmtNum(r.qty)}</span>
+                      <span className="ml-auto text-xs text-muted-foreground tabular-nums">
+                        jual {fmtRp(r.harga_satuan)}
+                      </span>
+                      <span className="font-medium tabular-nums">{fmtRp(r.hpp_satuan)}</span>
+                      {!r.hpp_satuan && <span className="text-xs text-amber-700">HPP belum diset</span>}
+                    </li>
+                  )
+                })}
               </ul>
               {totalHpp > hargaJual && (
                 <p className="mt-1.5 rounded-md bg-red-50 px-2 py-1 text-sm text-red-700">
@@ -837,14 +944,18 @@ export function PaketSection({
                 <p className="text-sm font-medium tabular-nums">HPP {fmtRp(totalHpp)}</p>
               </div>
               <ul className="mt-1.5 divide-y divide-border/60 text-sm">
-                {rows.map((r) => (
-                  <li key={r.hpp_components_id} className="flex flex-wrap items-baseline gap-x-2 py-1">
-                    <span className="font-medium">{r.nama_komponen}</span>
-                    <span className="text-muted-foreground tabular-nums">× {fmtNum(r.qty)}</span>
-                    <span className="ml-auto font-medium tabular-nums">{fmtRp(r.hpp_satuan)}</span>
-                    {!r.hpp_satuan && <span className="text-xs text-amber-700">harga belum diset</span>}
-                  </li>
-                ))}
+                {rows.map((r) => {
+                  const varian = labelVarianHpp(r, r.kategori)
+                  return (
+                    <li key={`${r.hpp_components_id}|${r.jenis}|${r.tipe}`} className="flex flex-wrap items-baseline gap-x-2 py-1">
+                      <span className="font-medium">{r.nama_komponen}</span>
+                      {varian && <span className="text-xs text-muted-foreground">{varian}</span>}
+                      <span className="text-muted-foreground tabular-nums">× {fmtNum(r.qty)}</span>
+                      <span className="ml-auto font-medium tabular-nums">{fmtRp(r.hpp_satuan)}</span>
+                      {!r.hpp_satuan && <span className="text-xs text-amber-700">harga belum diset</span>}
+                    </li>
+                  )
+                })}
               </ul>
               {totalHpp > hargaJual && (
                 <p className="mt-1.5 rounded-md bg-red-50 px-2 py-1 text-sm text-red-700">
@@ -858,13 +969,13 @@ export function PaketSection({
         <Dialog.Root open={customOpen} onOpenChange={setCustomOpen}>
           <Dialog.Portal>
             <Dialog.Backdrop className="fixed inset-0 z-40 bg-black/50" />
-            <Dialog.Popup className="fixed top-1/2 left-1/2 z-50 flex max-h-[90vh] w-[calc(100vw-2rem)] max-w-xl -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-2xl bg-background shadow-2xl">
+            <Dialog.Popup className="fixed top-1/2 left-1/2 z-50 flex max-h-[90vh] w-[calc(100vw-2rem)] max-w-2xl -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-2xl bg-background shadow-2xl">
               <div className="flex items-start justify-between gap-3 border-b px-5 py-4">
                 <div className="min-w-0">
                   <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-brand">
                     Custom paket
                   </p>
-                  <Dialog.Title className="mt-1 font-heading text-xl font-semibold tracking-tight text-maroon">
+                  <Dialog.Title className="mt-1 font-heading text-xl font-bold tracking-tight text-foreground">
                     {draftPaket?.nama_paket ?? 'Paket'}
                   </Dialog.Title>
                   {draftAtribut.length > 0 && (
@@ -909,49 +1020,98 @@ export function PaketSection({
                 </div>
 
                 <div className="space-y-2">
-                  <div className="flex items-baseline justify-between">
+                  <div className="flex items-center justify-between">
                     <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
                       Komponen
                     </p>
-                    <p className="text-xs text-muted-foreground tabular-nums">
+                    <p className="rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground tabular-nums">
                       {draftLines.length} dipilih
                     </p>
                   </div>
 
                   {draftLines.length > 0 ? (
                     <ul className="divide-y rounded-xl border">
-                      {draftLines.map((l) => (
+                      {draftLines.map((l) => {
+                        const kategori = normKategori(l.kategori)
+                        // Nasi Box tidak butuh tipe: tarif dihitung per porsi dari baris paket.
+                        const perluTipe = ['HEWAN', 'MASAKAN'].includes(kategori)
+                        const jenisOpsi = custom?.jenisOpsi?.length ? custom.jenisOpsi : ['Betina', 'Jantan']
+                        const tipeOpsi = custom?.tipeOpsi ?? []
+                        return (
                         <li
-                          key={l.id}
+                          key={`${l.id}|${l.jenis}|${l.tipe}`}
                           className="flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2.5"
                         >
-                          <div className="min-w-0 flex-1 basis-40">
+                          <div className="min-w-0 flex-1 basis-32">
                             <p className="truncate text-sm font-medium">{l.nama}</p>
                             <p
                               className={`mt-0.5 text-xs tabular-nums ${l.ok ? 'text-muted-foreground' : 'text-destructive'}`}
                             >
-                              {l.ok ? `${fmtRp(l.harga)} / unit` : l.error}
+                              {l.ok ? `Harga jual: ${fmtRp(l.harga)} / unit` : l.error}
                             </p>
                           </div>
-                          <QtyStepper
-                            value={l.qty}
-                            onChange={(n) => qtyDraft(l.id, n)}
-                            size="sm"
-                            label={`qty ${l.nama}`}
-                          />
-                          <p className="w-24 text-right text-sm font-semibold tabular-nums">
+                          <div className="flex shrink-0 items-center gap-1.5">
+                            {kategori === 'HEWAN' && (
+                              <select
+                                aria-label={`Jenis ${l.nama}`}
+                                value={l.jenis}
+                                onChange={(e) => ubahVarian(l.id, l.jenis, l.tipe, { jenis: e.target.value })}
+                                className="h-8 w-24 rounded-md border border-input bg-background px-2 text-xs"
+                              >
+                                <option value="">Jenis…</option>
+                                {jenisOpsi.map((j) => (
+                                  <option key={j} value={j}>
+                                    {j}
+                                  </option>
+                                ))}
+                              </select>
+                            )}
+                            {perluTipe && (
+                              <select
+                                aria-label={`Tipe ${l.nama}`}
+                                value={l.tipe}
+                                onChange={(e) => ubahVarian(l.id, l.jenis, l.tipe, { tipe: e.target.value })}
+                                className="h-8 w-14 rounded-md border border-input bg-background px-2 text-xs"
+                              >
+                                <option value="">Tipe…</option>
+                                {tipeOpsi.map((t) => (
+                                  <option key={t} value={t}>
+                                    {t}
+                                  </option>
+                                ))}
+                                {l.tipe && !tipeOpsi.includes(l.tipe) && <option value={l.tipe}>{l.tipe}</option>}
+                              </select>
+                            )}
+                            {kategori === 'NASIBOX' ? (
+                              <span
+                                aria-label={`qty ${l.nama} (mengikuti porsi)`}
+                                className="inline-flex h-8 items-center rounded-lg border border-input bg-muted/40 px-3 text-sm font-semibold tabular-nums"
+                              >
+                                × {l.qty}
+                              </span>
+                            ) : (
+                              <QtyStepper
+                                value={l.qty}
+                                onChange={(n) => qtyDraft(l.id, l.jenis, l.tipe, n)}
+                                size="sm"
+                                label={`qty ${l.nama}`}
+                              />
+                            )}
+                          </div>
+                          <p className="ml-auto w-24 text-right text-sm font-semibold tabular-nums">
                             {l.ok ? fmtRp(l.harga * l.qty) : '—'}
                           </p>
                           <button
                             type="button"
-                            onClick={() => hapusDraft(l.id)}
+                            onClick={() => hapusDraft(l.id, l.jenis, l.tipe)}
                             aria-label={`Hapus ${l.nama}`}
                             className="inline-flex size-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted hover:text-destructive focus-visible:ring-2 focus-visible:ring-emas focus-visible:outline-none"
                           >
                             <Trash2 className="size-4" />
                           </button>
                         </li>
-                      ))}
+                        )
+                      })}
                     </ul>
                   ) : (
                     <div className="rounded-xl border border-dashed px-4 py-6 text-center">
@@ -962,7 +1122,7 @@ export function PaketSection({
                     </div>
                   )}
 
-                  {opsiTambah.length > 0 ? (
+                  {varianOpsi.length > 0 ? (
                     <select
                       id="tambah-komponen"
                       aria-label="Tambah komponen"
@@ -971,21 +1131,33 @@ export function PaketSection({
                       className="h-10 w-full rounded-lg border border-dashed border-input bg-transparent px-3 text-sm focus-visible:ring-2 focus-visible:ring-emas focus-visible:outline-none"
                     >
                       <option value="">+ Tambah komponen…</option>
-                      {kategoriOpsi.map((kat) => (
+                      {kategoriVarian.map((kat) => (
                         <optgroup key={kat} label={kat}>
-                          {opsiTambah
-                            .filter((k) => k.kategori === kat)
-                            .map((k) => (
-                              <option key={k.id} value={k.id}>
-                                {k.nama}
-                              </option>
-                            ))}
+                          {varianOpsi
+                            .filter((v) => v.kategori === kat)
+                            .map((v) => {
+                              // Opsi bervariasi dibandingkan per triple; opsi polos cukup per id.
+                              const dipakai = v.value.includes('|')
+                                ? draftRowsUnik.some((r) => kunciBaris(r) === v.value)
+                                : draftRowsUnik.some((r) => r.id === v.value)
+                              return (
+                                <option key={v.value} value={v.value} disabled={dipakai}>
+                                  {v.label}
+                                  {dipakai ? ' (dipilih)' : ''}
+                                </option>
+                              )
+                            })}
                         </optgroup>
                       ))}
                     </select>
                   ) : (
                     <p className="text-xs text-muted-foreground">
                       Semua komponen sudah dipakai.
+                    </p>
+                  )}
+                  {petunjukVarian && (
+                    <p role="status" className="text-xs text-amber-700">
+                      {petunjukVarian}
                     </p>
                   )}
                 </div>
@@ -1003,13 +1175,6 @@ export function PaketSection({
                       {fmtRp(draftTotal)}
                     </span>
                   </div>
-                  {draftHarga > 0 && selisih !== 0 && (
-                    <p className="mt-1 inline-flex rounded-md bg-emas/15 px-2 py-1 text-xs font-medium text-maroon tabular-nums">
-                      {selisih > 0
-                        ? `${fmtRp(selisih)} lebih tinggi dari harga paket standar.`
-                        : `${fmtRp(-selisih)} lebih rendah dari harga paket standar.`}
-                    </p>
-                  )}
                   {!draftValid && draftLines.length > 0 && (
                     <p className="mt-1 rounded-md bg-destructive/10 px-2 py-1 text-sm text-destructive">
                       Semua komponen harus punya harga jual aktif.
@@ -1018,7 +1183,7 @@ export function PaketSection({
                 </div>
               </div>
 
-              <div className="flex flex-col-reverse gap-2 border-t bg-muted/20 px-5 py-4 sm:flex-row sm:justify-end">
+              <div className="flex flex-col-reverse gap-2 border-t px-5 py-4 sm:flex-row sm:justify-end">
                 <Dialog.Close
                   type="button"
                   className="inline-flex h-10 items-center justify-center rounded-lg border border-input bg-background px-4 text-[15px] font-medium hover:bg-muted focus-visible:ring-2 focus-visible:ring-emas focus-visible:outline-none"
@@ -1030,12 +1195,17 @@ export function PaketSection({
                   disabled={!draftValid}
                   onClick={() => {
                     custom?.onSimpan(
-                      draftRows.map((r) => ({ hpp_components_id: r.id, qty: r.qty })),
+                      draftRowsUnik.map((r) => ({
+                        hpp_components_id: r.id,
+                        qty: r.qty,
+                        jenis: r.jenis,
+                        tipe: r.tipe,
+                      })),
                       porsiDraft,
                     )
                     setCustomOpen(false)
                   }}
-                  className={`${GOLD_BTN} h-10 px-5`}
+                  className="h-10 rounded-lg bg-emas px-5 font-semibold text-maroon hover:bg-emas-hover focus-visible:ring-emas"
                 >
                   Pakai custom
                 </Button>
@@ -1094,7 +1264,7 @@ export function OlahanSection({
   return (
     <Card>
       <CardHeader className="text-base font-semibold text-maroon">
-        Olahan <span className="text-brand">*</span>
+        <span className="text-brand"> Olahan *</span>
       </CardHeader>
       <CardContent className="grid gap-4 md:grid-cols-2">
         <fieldset>
@@ -1385,8 +1555,8 @@ export function BayarSection({
   onTipe,
   diskon,
   onDiskon,
-  waktuKirim,
-  onWaktu,
+  jadwalKirim,
+  onJadwalKirim,
   metode,
   onMetode,
   metodeOptions,
@@ -1421,8 +1591,8 @@ export function BayarSection({
   onTipe: (t: 'TUNAI' | 'CICILAN') => void
   diskon: number
   onDiskon: (n: number) => void
-  waktuKirim: string
-  onWaktu: (v: string) => void
+  jadwalKirim: string
+  onJadwalKirim: (v: string) => void
   metode: string
   onMetode: (v: string) => void
   metodeOptions: readonly string[]
@@ -1459,7 +1629,7 @@ export function BayarSection({
       <CardContent className="grid gap-4 sm:grid-cols-2 lg:grid-cols-1">
         <div className="grid gap-1.5">
           <Label>
-            Tipe pembayaran <span className="text-brand">*</span>
+            <span className="text-brand"> Tipe pembayaran *</span>
           </Label>
           <div className="flex gap-2">
             {(['TUNAI', 'CICILAN'] as const).map((t) => (
@@ -1478,7 +1648,7 @@ export function BayarSection({
         </div>
         <div className="grid gap-1.5">
           <Label htmlFor="metode">
-            Metode pembayaran <span className="text-brand">*</span>
+            <span className="text-brand"> Metode pembayaran *</span>
           </Label>
           <select
             id="metode"
@@ -1499,7 +1669,7 @@ export function BayarSection({
         {onTanggalTransaksi && (
         <div className="grid gap-1.5">
           <Label htmlFor="tgl">
-            Tanggal transaksi <span className="text-brand">*</span>
+            <span className="text-brand"> Tanggal transaksi *</span>
           </Label>
           <Input id="tgl" type="date" required value={tanggalTransaksi ?? ''} disabled={disabled} className="h-11 text-[15px]"
             aria-invalid={!!errorTanggal}
@@ -1509,8 +1679,11 @@ export function BayarSection({
         </div>
         )}
         <div className="grid gap-1.5">
-          <Label htmlFor="tanggal-penyembelihan">Tanggal penyembelihan</Label>
+          <Label htmlFor="tanggal-penyembelihan">
+           <span className="text-brand"> Tanggal penyembelihan * </span> 
+          </Label>
           <Input id="tanggal-penyembelihan" type="date" value={tanggalPenyembelihan} min={minPenyembelihan}
+            max={jadwalKirim ? jadwalKirim.slice(0, 10) : undefined}
             disabled={disabled} className="h-11 text-[15px]"
             aria-invalid={!!errorPenyembelihan}
             aria-describedby={errorPenyembelihan ? 'err-penyembelihan' : undefined}
@@ -1521,20 +1694,21 @@ export function BayarSection({
         </div>
         <div className="grid gap-1.5">
           <Label htmlFor="kirim">
-            Jadwal kirim <span className="text-brand">*</span>
+            <span className="text-brand"> Tanggal kirim *</span>
           </Label>
-          <Input id="kirim" type="datetime-local" required value={waktuKirim} min={minKirim}
+          <Input id="kirim" type="date" required value={jadwalKirim}
+            min={tanggalPenyembelihan && (!minKirim || tanggalPenyembelihan > minKirim) ? tanggalPenyembelihan : minKirim}
             disabled={disabled} className="h-11 text-[15px]"
             aria-invalid={!!errorKirim}
             aria-describedby={errorKirim ? 'err-kirim' : undefined}
-            onChange={(e) => onWaktu(e.target.value)} />
+            onChange={(e) => onJadwalKirim(e.target.value)} />
           {errorKirim && <p id="err-kirim" className="text-sm text-red-600">{errorKirim}</p>}
         </div>
         <div className="grid gap-1.5">
           <Label htmlFor="tiba">
-            Jadwal Sampai <span className="text-brand">*</span>
+            <span className="text-brand"> Jam Sampai *</span>
           </Label>
-          <Input id="tiba" type="time" required value={waktuTiba} min={waktuKirim.slice(11, 16)}
+          <Input id="tiba" type="time" required value={waktuTiba}
             disabled={disabled} className="h-11 text-[15px]"
             aria-invalid={!!errorTiba}
             aria-describedby={errorTiba ? 'err-tiba' : undefined}
@@ -1624,6 +1798,8 @@ export function OrderSummary({
   dagingNama,
   jeroanNama,
   tumisNama,
+  ayamNama,
+  telurNama,
   addonLines,
   invLines,
   base,
@@ -1637,7 +1813,7 @@ export function OrderSummary({
   total,
   tipe,
   metode,
-  waktuKirim,
+  jadwalKirim,
   waktuTiba,
   error,
   saving,
@@ -1651,6 +1827,8 @@ export function OrderSummary({
   dagingNama?: string
   jeroanNama?: string
   tumisNama?: string
+  ayamNama?: string
+  telurNama?: string
   addonLines: SummaryLine[]
   invLines: SummaryLine[]
   base: number
@@ -1664,7 +1842,7 @@ export function OrderSummary({
   total: number
   tipe: string
   metode: string
-  waktuKirim: string
+  jadwalKirim: string
   waktuTiba: string
   error: string | null
   saving: boolean
@@ -1689,11 +1867,13 @@ export function OrderSummary({
           {paketNama && pilihanLabel && <p className="mt-1 text-xs text-muted-foreground">{pilihanLabel}</p>}
         </div>
 
-        {(dagingNama || jeroanNama || tumisNama) && (
+        {(dagingNama || jeroanNama || tumisNama || ayamNama || telurNama) && (
           <div className="space-y-1 border-t pt-3 text-sm">
             {dagingNama && <SummaryRow label="Daging" value={dagingNama} />}
             {jeroanNama && <SummaryRow label="Jeroan" value={jeroanNama} />}
             {tumisNama && <SummaryRow label="Tumisan" value={tumisNama} />}
+            {ayamNama && <SummaryRow label="Ayam" value={ayamNama} />}
+            {telurNama && <SummaryRow label="Telur" value={telurNama} />}
           </div>
         )}
 
@@ -1750,10 +1930,10 @@ export function OrderSummary({
           <p className="font-medium capitalize">
             {tipe} · {metode}
           </p>
-          {(waktuKirim || waktuTiba) && (
+          {(jadwalKirim || waktuTiba) && (
             <p className="text-xs text-muted-foreground">
-              {waktuKirim ? `Kirim ${fmtWaktu(waktuKirim)}` : ''}
-              {waktuKirim && waktuTiba ? ' · ' : ''}
+              {jadwalKirim ? `Kirim ${fmtWaktu(jadwalKirim)}` : ''}
+              {jadwalKirim && waktuTiba ? ' · ' : ''}
               {waktuTiba ? `Tiba ${fmtWaktu(waktuTiba)}` : ''}
             </p>
           )}

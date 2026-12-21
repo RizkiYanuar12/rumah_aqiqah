@@ -12,12 +12,12 @@ import {
   Plus,
   Search,
   TriangleAlert,
+  Trash2,
 } from 'lucide-react'
 import { Card, CardContent } from '@/components/ui/card'
 import { fmtRp } from '@/lib/utils/format'
-import type { HppKomponenOpt, HppPriceView } from '@/lib/hpp-types'
+import { kategoriBisnisKomponen, kategoriHargaPerUnit, type HppKomponenOpt, type HppPriceView, type KategoriKomponen } from '@/lib/hpp-types'
 import {
-  KATEGORI_UNIT,
   barisMasterAktif,
   barisMasterBerikut,
   buatCsvHargaJual,
@@ -32,23 +32,68 @@ import ModalEditUnit from './_components/modal-edit-unit'
 import ModalEditVarian from './_components/modal-edit-varian'
 import RincianHarga from './_components/rincian-harga'
 
+type Tone = 'gray' | 'pink' | 'amber' | 'hijau' | 'orange' | 'blue' | 'violet' | 'indigo' | 'cyan'
+// Warna badge = presentasi murni; kategori baru otomatis jatuh ke 'gray'.
+const TONE_BY_KODE: Record<string, Tone> = {
+  HEWAN: 'pink',
+  MASAKAN: 'orange',
+  NASIBOX: 'blue',
+  DEKORASI: 'violet',
+  FOTOGRAFER: 'indigo',
+  ONGKIR: 'cyan',
+  BIDAN: 'hijau',
+}
+
+function badgeKategori(kategori: string, nama: string): { label: string; tone: Tone } {
+  const bisnis = kategoriBisnisKomponen(kategori, nama)
+  return {
+    label: normKategori(kategori) === 'LAINNYA' && bisnis !== 'LAINNYA' ? bisnis : kategori,
+    tone: TONE_BY_KODE[bisnis] ?? 'gray',
+  }
+}
+
 export default function DaftarHargaJual({
   komponen,
   rows,
   hppRows,
+  kategoriLookup,
   tanggal,
   idLokasi,
   namaLokasi,
+  privilegePoOptions,
 }: {
   komponen: HppKomponenOpt[]
   rows: GridRow[]
   hppRows: HppPriceView[]
+  kategoriLookup: KategoriKomponen[]
   tanggal: string
   idLokasi: string
   namaLokasi: string
+  privilegePoOptions: string[]
 }) {
   const router = useRouter()
   const segar = () => router.refresh()
+  const hapusKomponen = async (id: string, nama: string) => {
+    const yakin = window.confirm(
+      `Arsipkan komponen "${nama}" dari katalog? Riwayat harga dan order tetap disimpan.`,
+    )
+    if (!yakin) return
+    try {
+      const response = await fetch('/api/hpp/komponen', {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id }),
+      })
+      const hasil = await response.json().catch(() => null)
+      if (!response.ok) {
+        window.alert(hasil?.error ?? 'Gagal menghapus komponen')
+        return
+      }
+      segar()
+    } catch {
+      window.alert('Gagal menghapus komponen. Periksa koneksi lalu coba lagi.')
+    }
+  }
   const [filterKategori, setFilterKategori] = useState('')
   const [filterTipe, setFilterTipe] = useState('')
   const [riwayat, setRiwayat] = useState(false)
@@ -125,7 +170,16 @@ export default function DaftarHargaJual({
       }),
     [grupSemua, tanpaHarga, cariNorm],
   )
-
+  const grupKategori = useMemo(() => {
+    const hasil = new Map<string, { tone: ReturnType<typeof badgeKategori>['tone']; rows: typeof grup }>()
+    for (const g of grup) {
+      const kategori = badgeKategori(g.k.kategori, g.k.nama_komponen)
+      const lama = hasil.get(kategori.label)
+      if (lama) lama.rows.push(g)
+      else hasil.set(kategori.label, { tone: kategori.tone, rows: [g] })
+    }
+    return [...hasil.entries()].sort(([a], [b]) => a.localeCompare(b, 'id'))
+  }, [grup])
   const totalHarga = useMemo(
     () => grup.reduce((s, g) => s + g.baris.reduce((a, r) => a + r.harga_jual, 0), 0),
     [grup],
@@ -143,8 +197,12 @@ export default function DaftarHargaJual({
   )
   const tambah = (id: string) => setTambahUntuk(id)
 
-  const bukaSemua = () => setBuka(new Set(grup.map((g) => g.k.id)))
-  const tutupSemua = () => setBuka(new Set())
+  const bukaSemua = () => {
+    setBuka(new Set(grup.map((g) => g.k.id)))
+  }
+  const tutupSemua = () => {
+    setBuka(new Set())
+  }
   const toggleBuka = (id: string) =>
     setBuka((s) => {
       const n = new Set(s)
@@ -271,9 +329,18 @@ export default function DaftarHargaJual({
                 </tr>
               </thead>
               <tbody>
-                {grup.map((g) => {
+                {grupKategori.map(([namaKategori, bagian]) => (
+                  <Fragment key={`kategori:${namaKategori}`}>
+                    <tr className="border-b bg-muted/40">
+                      <th colSpan={7} className="px-4 py-2 text-left">
+                        <span className="mr-2 text-xs font-semibold tracking-wide text-foreground">{namaKategori}</span>
+                        <Badge tone={bagian.tone}>{bagian.rows.length} komponen</Badge>
+                      </th>
+                    </tr>
+                    {bagian.rows.map((g) => {
                   const terbuka = buka.has(g.k.id)
-                  const unit = KATEGORI_UNIT.has(normKategori(g.k.kategori))
+                  const unit = kategoriHargaPerUnit(g.k.kategori)
+      const kategori = badgeKategori(g.k.kategori, g.k.nama_komponen)
                   const tanpa = komponenTanpaHarga(g)
                   const harga = g.baris.map((r) => r.harga_jual)
                   const min = harga.length ? Math.min(...harga) : null
@@ -307,7 +374,7 @@ export default function DaftarHargaJual({
                             {g.k.nama_komponen}
                           </button>
                           <div className="mt-1 flex flex-wrap items-center gap-2">
-                            <Badge tone={normKategori(g.k.kategori) === 'HEWAN' ? 'pink' : 'gray'}>{g.k.kategori}</Badge>
+                            <Badge tone={kategori.tone}>{kategori.label}</Badge>
                             {tanpa && <Badge tone="amber">Belum ada harga</Badge>}
                           </div>
                         </td>
@@ -370,17 +437,28 @@ export default function DaftarHargaJual({
                               : <span className="text-muted-foreground">Belum ditentukan</span>}
                         </td>
                         <td className="px-4 py-3 text-right">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              unit ? setEditHppId(g.k.id) : setEditVarianId(g.k.id)
-                            }
-                            className={btnGhost}
-                            aria-label={`${unit ? 'Ubah HPP' : 'Ubah HPP dan harga'} ${g.k.nama_komponen}`}
-                          >
-                            <Pencil className="mr-1.5 h-3.5 w-3.5" />
-                            {unit ? 'Ubah HPP' : 'Ubah HPP & Harga'}
-                          </button>
+                          <div className="flex justify-end gap-2">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                unit ? setEditHppId(g.k.id) : setEditVarianId(g.k.id)
+                              }
+                              className={`${btnGhost} cursor-pointer transition-colors hover:border-brand hover:bg-brand/10 hover:text-brand focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand`}
+                              aria-label={`Ubah HPP dan harga ${g.k.nama_komponen}`}
+                            >
+                              <Pencil className="mr-1.5 h-3.5 w-3.5" />
+                              Ubah HPP & Harga
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void hapusKomponen(g.k.id, g.k.nama_komponen)}
+                              className={`${btnGhost} cursor-pointer transition-colors hover:border-red-300 hover:bg-red-50 hover:text-red-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-400`}
+                              aria-label={`Hapus ${g.k.nama_komponen}`}
+                            >
+                              <Trash2 className="mr-1.5 h-3.5 w-3.5" />
+                              Hapus
+                            </button>
+                          </div>
                         </td>
                       </tr>
 
@@ -404,7 +482,9 @@ export default function DaftarHargaJual({
                       )}
                     </Fragment>
                   )
-                })}
+                    })}
+                  </Fragment>
+                ))}
               </tbody>
             </table>
           </div>
@@ -418,9 +498,11 @@ export default function DaftarHargaJual({
         <FormTambah
           key={tambahUntuk || 'baru'}
           komponen={komponen}
+          kategoriOptions={kategoriLookup}
           tanggal={tanggal}
           idLokasi={idLokasi}
           initialId={tambahUntuk || undefined}
+          privilegePoOptions={privilegePoOptions}
           onClose={() => setTambahUntuk(null)}
           onDone={() => { setTambahUntuk(null); segar() }}
         />

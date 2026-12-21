@@ -41,6 +41,7 @@ export type LaporanBranchProps = {
   coa: CoaOpt[]
   kasMasuk: PembayaranKasRow[]
   lokasiOrder: Record<string, string | null>
+  lokasiTerikat?: string
   cabangAwal?: string
   onCabangChange?: (value: string) => void
 }
@@ -406,9 +407,12 @@ export function useLaporanBranch({
     { v: 'paket', l: 'Paket Terlaris' },
     { v: 'labaRugi', l: 'Laba Rugi (COA)' },
   ] as const
-  const TABS = role === 'finance'
-    ? semuaTabs.filter((t) => t.v !== 'cabang' && t.v !== 'paket')
-    : semuaTabs.filter((t) => t.v !== 'penagihan')
+  const TABS =
+    role === 'finance'
+      ? semuaTabs.filter((t) => t.v !== 'cabang' && t.v !== 'paket')
+      : role === 'branch_manager'
+        ? semuaTabs.filter((t) => t.v !== 'penagihan' && t.v !== 'cabang')
+        : semuaTabs.filter((t) => t.v !== 'penagihan')
 
   return {
     dari,

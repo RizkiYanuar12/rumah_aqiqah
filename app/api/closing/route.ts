@@ -4,7 +4,7 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import { createOrderFromDetail } from '@/lib/orders/create'
 import { parseRincianInput } from '@/lib/orders/parse'
 import { METODE_PEMBAYARAN } from '@/lib/orders/status'
-import { STATUS, CLOSING_ORDERS_SELECT, JENIS_CUSTOMER, isEmailValid, isNoHpValid } from '@/lib/closing'
+import { STATUS, CLOSING_ORDERS_SELECT, JENIS_CUSTOMER, isEmailValid, isNoHpValid, hariWIB } from '@/lib/closing'
 import { validasiAnak } from '@/lib/anak'
 import { resolveSumberInformasi } from '@/lib/sumber-informasi'
 
@@ -85,6 +85,8 @@ export async function POST(req: Request) {
   }
 
   if (!order) {return NextResponse.json({ error: 'Rincian order wajib diisi' }, { status: 400 }) }
+
+  const rincian = parseRincianInput(order)
   
   if (!(METODE_PEMBAYARAN as readonly string[]).includes(order?.metode_pembayaran)) {
     return NextResponse.json({ error: 'Metode pembayaran tidak valid' }, { status: 400 })
@@ -95,17 +97,23 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: 'Tanggal transaksi wajib diisi' }, { status: 400 })
   }
 
-  const waktu_kirim: string | undefined = order?.waktu_kirim
+  const jadwalKirim: string | undefined = order?.jadwal_kirim
   const waktu_tiba: string | undefined = order?.waktu_tiba
-  if (!waktu_kirim || isNaN(+new Date(waktu_kirim))) {
+  if (!jadwalKirim || isNaN(+new Date(jadwalKirim))) {
     return NextResponse.json({ error: 'Jadwal kirim wajib diisi' }, { status: 400 })
   }
   if (!waktu_tiba || isNaN(+new Date(waktu_tiba))) {
     return NextResponse.json({ error: 'Jadwal tiba wajib diisi' }, { status: 400 })
   }
-  if (+new Date(waktu_tiba) < +new Date(waktu_kirim)) {
+  if (+new Date(waktu_tiba) < +new Date(jadwalKirim)) {
     return NextResponse.json(
       { error: 'Jadwal tiba tidak boleh sebelum jadwal kirim', field: 'tiba' },
+      { status: 400 },
+    )
+  }
+  if (rincian.waktu_penyembelihan && hariWIB(jadwalKirim) < hariWIB(rincian.waktu_penyembelihan)) {
+    return NextResponse.json(
+      { error: 'Tanggal kirim tidak boleh sebelum tanggal penyembelihan', field: 'kirim' },
       { status: 400 },
     )
   }
@@ -146,7 +154,7 @@ export async function POST(req: Request) {
 
   const { data: created, error: eCreate } = await admin
     .from('closing')
-    .insert({ nama_customer: nama, no_hp, email_customer: email, alamat, jenis_customer: jenisCustomer, kota: cabang.nama, wilayah: idCabang, id_sumber_informasi: idSumber, sumber_kemitraan: sumber.sumberKemitraan, created_by: auth.userId, status: 'BARU' })
+    .insert({ nama_customer: nama, no_hp, email_customer: email, alamat, jenis_customer: jenisCustomer, kota: cabang.nama, wilayah: idCabang, id_sumber_informasi: idSumber, sumber_kemitraan: sumber.sumberKemitraan, created_by: auth.userId, status: 'BELUM_DIPROSES' })
     .select('id,nama_customer,no_hp,email_customer,alamat,jenis_customer,kota,wilayah,id_sumber_informasi,sumber_kemitraan,status,created_by,created_at')
     .single()
   if (eCreate || !created) {
@@ -168,7 +176,6 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: eAnak.message ?? 'Gagal menyimpan data anak' }, { status: 500 })
   }
 
-  const rincian = parseRincianInput(order)
   const result = await createOrderFromDetail(admin, {
     closing_id: created.id,
     paket_id: order?.paket_id,
@@ -193,7 +200,7 @@ export async function POST(req: Request) {
     jarak_kirim_dekorasi: rincian.jarak_kirim_dekorasi,
     tanggal_transaksi,
     waktu_penyembelihan: rincian.waktu_penyembelihan,
-    waktu_kirim,
+    jadwal_kirim: jadwalKirim,
     waktu_tiba,
     userId: auth.userId,
     idLokasi: idCabang,

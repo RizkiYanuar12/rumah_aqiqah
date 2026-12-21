@@ -1,6 +1,6 @@
 import { bolehSemuaLokasi, requireRole } from '@/lib/auth/auth'
 import { createAdminClient } from '@/lib/supabase/admin'
-import { listHargaJualGrid, listHppKomponen, listHppPrice, tanggalAcuan } from '@/lib/hpp'
+import { listHargaJualGrid, listHppKomponen, listHppPrice, listKategoriKomponen, tanggalAcuan } from '@/lib/hpp'
 import DaftarHargaJual from './daftar-harga-jual'
 
 export default async function HargaJualPage({
@@ -32,11 +32,17 @@ export default async function HargaJualPage({
     )
   }
 
-  const [komponen, rows, hppRows] = await Promise.all([
+  const [komponen, rows, hppRows, vendorRows, kategori] = await Promise.all([
     listHppKomponen(admin),
     listHargaJualGrid(admin, idAktif),
     listHppPrice(admin, idAktif),
+    admin.from('vendor').select('privileges'),
+    listKategoriKomponen(admin),
   ])
+  const privilegePoOptions = [...new Set(
+    (vendorRows.data ?? [])
+      .flatMap((v) => (v.privileges as string[] | null) ?? [])
+  )].sort()
   const namaLokasi = daftarLokasi?.find((l) => l.id_lokasi === idAktif)?.nama ?? idAktif
 
   return (
@@ -45,9 +51,11 @@ export default async function HargaJualPage({
         komponen={komponen}
         rows={rows}
         hppRows={hppRows}
+        kategoriLookup={kategori}
         tanggal={tanggalAcuan()}
         idLokasi={idAktif}
         namaLokasi={namaLokasi}
+        privilegePoOptions={privilegePoOptions}
       />
     </div>
   )

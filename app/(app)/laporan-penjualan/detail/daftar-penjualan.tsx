@@ -26,12 +26,14 @@ export default function DaftarPenjualan({
   lokasi,
   statusMap,
   role,
+  lokasiTerikat,
   error,
 }: {
   initialRows: BranchDetailRow[]
   lokasi: LokasiOpt[]
   statusMap: Record<string, string>
   role: string
+  lokasiTerikat?: string
   error: string | null
 }) {
   const [lokasiParam, setLokasiParam] = useLokasiParam()
@@ -43,7 +45,9 @@ export default function DaftarPenjualan({
         ? (lokasi.some((lok) => lok.id_lokasi === lokasiParam)
             ? lokasiParam
             : (lokasi[0]?.id_lokasi ?? ''))
-        : cabangLokal
+        : role === 'branch_manager'
+          ? (lokasiTerikat ?? '')
+          : cabangLokal
   const setCabang = (value: string) => {
     setCabangLokal(value)
     if (role === 'branch_operation') setLokasiParam(value)
@@ -176,7 +180,7 @@ export default function DaftarPenjualan({
 
       <CardContent className="p-0">
         <div className="flex flex-wrap gap-2 border-b px-4 py-3">
-          {role !== 'finance' && (
+          {role !== 'finance' && role !== 'branch_manager' && (
             <select
               value={cabang}
               onChange={(e) => ubahFilter(() => setCabang(e.target.value))}

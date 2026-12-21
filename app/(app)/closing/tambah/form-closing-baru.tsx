@@ -204,7 +204,7 @@ export default function FormClosingBaru({
               <div className="grid gap-x-5 gap-y-4 sm:grid-cols-2">
                 <div className="grid gap-1.5">
                   <Label htmlFor="nama">
-                    Nama customer <span className="text-brand">*</span>
+                    <span className="text-brand"> Nama Customer *</span>
                   </Label>
                   <Input
                     id="nama"
@@ -220,7 +220,7 @@ export default function FormClosingBaru({
                 </div>
                 <div className="grid gap-1.5">
                   <Label htmlFor="email">
-                    Email <span className="text-brand">*</span>
+                     <span className="text-brand"> Email *</span>
                   </Label>
                   <Input
                     id="email"
@@ -238,7 +238,7 @@ export default function FormClosingBaru({
                 </div>
                 <div className="grid gap-1.5">
                   <Label htmlFor="nohp">
-                    No. HP <span className="text-brand">*</span> (diawali 08)
+                    <span className="text-brand"> No. HP * </span> (diawali 08)
                   </Label>
                   <Input
                     id="nohp"
@@ -265,7 +265,7 @@ export default function FormClosingBaru({
                 </div>
                 <div className="grid gap-1.5">
                   <Label htmlFor="jenisCustomer">
-                    Jenis customer <span className="text-brand">*</span>
+                    <span className="text-brand"> Jenis customer *</span>
                   </Label>
                   <select
                     id="jenisCustomer"
@@ -292,7 +292,7 @@ export default function FormClosingBaru({
               <div className="grid gap-x-5 gap-y-4 sm:grid-cols-2">
                 <div className="grid gap-1.5 sm:col-span-2">
                   <Label htmlFor="alamat">
-                    Alamat <span className="text-brand">*</span>
+                    <span className="text-brand"> Alamat * </span>
                   </Label>
                   <Input
                     id="alamat"
@@ -308,7 +308,7 @@ export default function FormClosingBaru({
                 </div>
                 <div className="grid gap-1.5">
                   <Label htmlFor="cabang">
-                    Cabang <span className="text-brand">*</span>
+                   <span className="text-brand"> Cabang * </span>
                   </Label>
                   {bebasPilih ? (
                     <select
@@ -345,7 +345,7 @@ export default function FormClosingBaru({
               <div className="grid gap-x-5 gap-y-4 sm:grid-cols-2">
                 <div className="grid gap-1.5">
                   <Label htmlFor="sumberInformasi">
-                    Sumber <span className="text-brand">*</span>
+                    <span className="text-brand"> Sumber *</span>
                   </Label>
                   <select
                     id="sumberInformasi"
@@ -366,7 +366,7 @@ export default function FormClosingBaru({
                 {kemitraanTersedia.length > 0 && (
                   <div className="grid gap-1.5">
                     <Label htmlFor="kemitraan">
-                      Detail Kemitraan <span className="text-brand">*</span>
+                      <span className="text-brand"> Detail Kemitraan *</span>
                     </Label>
                     <select
                       id="kemitraan"
@@ -413,7 +413,7 @@ export default function FormClosingBaru({
         paketId: '', qty: 1, dagingId: '', jeroanId: '', tumisId: '', ayamId: '', telurId: '', addonQty: {}, invRows: [], pilihan: {}, jenisHewan: '',
         komponenCustom: [], porsiCustom: 1,
         tipe: 'TUNAI', metode: METODE_PEMBAYARAN[0], diskon: 0,
-        waktuKirim: '', waktuTiba: '', jarakKirimHewan: '', hargaKirimHewan: 0, jarakKirimDekorasi: '', tanggalTransaksi: '', tanggalPenyembelihan: '',
+        jadwalKirim: '', waktuTiba: '', jarakKirimHewan: '', hargaKirimHewan: 0, jarakKirimDekorasi: '', tanggalTransaksi: '', tanggalPenyembelihan: '',
       }}
       showTanggal
       draftPrefix={DRAFT}
@@ -482,8 +482,8 @@ export default function FormClosingBaru({
                 v.jarakKirimDekorasi.trim() === '' ? null : Number(v.jarakKirimDekorasi),
               tanggal_transaksi: new Date(v.tanggalTransaksi).toISOString(),
               waktu_penyembelihan: v.tanggalPenyembelihan ? new Date(`${v.tanggalPenyembelihan}T12:00:00+07:00`).toISOString() : null,
-              waktu_kirim: waktuIsoWIB(v.waktuKirim),
-              waktu_tiba: waktuTibaIso(v.waktuKirim, v.waktuTiba),
+              jadwal_kirim: waktuIsoWIB(v.jadwalKirim),
+              waktu_tiba: waktuTibaIso(v.jadwalKirim, v.waktuTiba),
             },
           }),
         })

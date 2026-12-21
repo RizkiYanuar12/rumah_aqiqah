@@ -4,7 +4,7 @@ import { useEffect } from 'react'
 import Image from 'next/image'
 import { Download, X } from 'lucide-react'
 import { fmtDate, fmtRp } from '@/lib/utils/format'
-import { adalahOngkirHewan, normKategori } from '@/lib/hpp-types'
+import { adalahOngkirHewan, kategoriBisnisKomponen } from '@/lib/hpp-types'
 import type { Tagihan } from '@/lib/payments/types'
 import type { OrderRow } from '../daftar-orders'
 
@@ -81,12 +81,12 @@ export default function SuratOrder({
   const totalKomponen = (items: typeof komponenSnapshot) =>
     items.reduce((sum, item) => sum + Number(item.qty) * Number(item.harga_satuan), 0)
   const ongkirHewan = komponenSnapshot.filter(
-    (item) => normKategori(item.kategori_komponen) === 'ONGKIR' && adalahOngkirHewan(item.nama_komponen),
+    (item) => kategoriBisnisKomponen(item.kategori_komponen, item.nama_komponen) === 'ONGKIR' && adalahOngkirHewan(item.nama_komponen),
   )
   const ongkirDekorasi = komponenSnapshot.filter(
-    (item) => normKategori(item.kategori_komponen) === 'ONGKIR' && item.nama_komponen.trim().toLowerCase() === 'ongkir dekorasi',
+    (item) => kategoriBisnisKomponen(item.kategori_komponen, item.nama_komponen) === 'ONGKIR' && item.nama_komponen.trim().toLowerCase() === 'ongkir dekorasi',
   )
-  const dekorasi = komponenSnapshot.filter((item) => normKategori(item.kategori_komponen) === 'DEKORASI')
+  const dekorasi = komponenSnapshot.filter((item) => kategoriBisnisKomponen(item.kategori_komponen, item.nama_komponen) === 'DEKORASI')
 
   const namaCustomer = (order.closing?.nama_customer ?? '').replace(/[\\/:*?"<>|]/g, '').trim()
 
@@ -276,7 +276,7 @@ export default function SuratOrder({
         <div className="mt-4 grid gap-4 sm:grid-cols-2">
           <div className="space-y-0.5">
             <Baris label="Tanggal Penyembelihan" value={fmtHari(order.waktu_penyembelihan)} />
-            <Baris label="Tanggal Kirim" value={fmtHari(order.waktu_kirim)} />
+            <Baris label="Tanggal Kirim" value={fmtHari(order.jadwal_kirim)} />
             <Baris label="Jam Sampai" value={fmtJam(order.waktu_tiba)} />
           </div>
           <dl className="space-y-0.5 sm:justify-self-end sm:min-w-64">

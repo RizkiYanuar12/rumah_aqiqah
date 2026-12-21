@@ -7,7 +7,7 @@ export default async function PengeluaranPage() {
 
   const admin = createAdminClient()
   const baseSelect =
-    'id_expense,id_lokasi,coa_id,amount,description,tanggal_pengeluaran,created_by,id_po,id_po_masak,id_po_fotografer,id_po_dekorasi'
+    'id_expense,id_lokasi,coa_id,amount,description,tanggal_pengeluaran,created_by,id_po,id_po_masak,id_po_lainnya'
   const syncSelect = `${baseSelect},jurnal_sync_status,jurnal_sync_error,jurnal_id,jurnal_synced_at,updated_at`
   let rows: unknown[] | null = null
   let error: { message: string } | null = null

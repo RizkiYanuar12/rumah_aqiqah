@@ -8,16 +8,21 @@ export const btnGhost =
   'inline-flex h-9 items-center rounded-lg border border-input px-3 text-[15px] hover:bg-muted disabled:opacity-50'
 export const btnTautan = 'text-sm font-medium text-brand hover:underline disabled:opacity-50'
 
-export function Badge({ children, tone = 'gray' }: { children: React.ReactNode; tone?: 'gray' | 'pink' | 'amber' | 'hijau' }) {
-  const cls =
-    tone === 'pink'
-      ? 'bg-brand/10 text-brand'
-      : tone === 'amber'
-        ? 'bg-emas/15 text-[#8a6700]'
-        : tone === 'hijau'
-          ? 'bg-emerald-50 text-emerald-700'
-          : 'bg-muted text-muted-foreground'
-  return <span className={`inline-flex rounded-md px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide ${cls}`}>{children}</span>
+type BadgeTone = 'gray' | 'pink' | 'amber' | 'hijau' | 'orange' | 'blue' | 'violet' | 'indigo' | 'cyan'
+
+export function Badge({ children, tone = 'gray' }: { children: React.ReactNode; tone?: BadgeTone }) {
+  const cls: Record<BadgeTone, string> = {
+    gray: 'bg-muted text-muted-foreground',
+    pink: 'bg-brand/10 text-brand',
+    amber: 'bg-emas/15 text-[#8a6700]',
+    hijau: 'bg-emerald-50 text-emerald-700',
+    orange: 'bg-orange-50 text-orange-700',
+    blue: 'bg-blue-50 text-blue-700',
+    violet: 'bg-violet-50 text-violet-700',
+    indigo: 'bg-indigo-50 text-indigo-700',
+    cyan: 'bg-cyan-50 text-cyan-700',
+  }
+  return <span className={`inline-flex rounded-md px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide ${cls[tone]}`}>{children}</span>
 }
 
 export function Stat({

@@ -2,8 +2,9 @@
 
 import { useMemo, useState } from 'react'
 import { X } from 'lucide-react'
-import { KATEGORI_KOMPONEN_OPTIONS, type HppKomponenOpt } from '@/lib/hpp-types'
-import { KATEGORI_UNIT, kirim, normKategori } from './logic'
+import { type HppKomponenOpt, type KategoriKomponen } from '@/lib/hpp-types'
+import { kirim, normKategori } from './logic'
+import { kategoriHargaPerUnit } from '@/lib/hpp-types'
 import ModalShell, { btnGhost, btnMarun } from './ui'
 
 const modalInputCls =
@@ -21,16 +22,20 @@ const parseNominal = (raw: string): number | null => {
 
 export default function FormTambah({
   komponen,
+  kategoriOptions,
   tanggal,
   idLokasi,
   initialId,
+  privilegePoOptions,
   onClose,
   onDone,
 }: {
   komponen: HppKomponenOpt[]
+  kategoriOptions: KategoriKomponen[]
   tanggal: string
   idLokasi: string
   initialId?: string
+  privilegePoOptions: string[]
   onClose: () => void
   onDone: () => void
 }) {
@@ -39,6 +44,7 @@ export default function FormTambah({
 
   const [namaKomponen, setNamaKomponen] = useState('')
   const [kategori, setKategori] = useState('')
+  const [poPrivilege, setPoPrivilege] = useState('')
   const [jenis, setJenis] = useState('')
   const [tipe, setTipe] = useState('')
   const [porsi, setPorsi] = useState('')
@@ -51,20 +57,13 @@ export default function FormTambah({
 
   const kategoriAktif = existing ? existing.kategori : kategori
   const katNorm = normKategori(kategoriAktif)
-  const unit = KATEGORI_UNIT.has(katNorm)
+  const unit = kategoriHargaPerUnit(katNorm)
   const butuhJenis = Boolean(existing && katNorm === 'HEWAN')
 
-  const kategoriOptions = useMemo(() => {
-    const map = new Map<string, string>()
-    for (const k of KATEGORI_KOMPONEN_OPTIONS) {
-      map.set(normKategori(k), k)
-    }
-    for (const k of komponen) {
-      const n = normKategori(k.kategori)
-      if (n && !map.has(n)) map.set(n, k.kategori)
-    }
-    return [...map.values()]
-  }, [komponen])
+  const opsiKategori = useMemo(
+    () => [...kategoriOptions].sort((a, b) => a.nama_komponen.localeCompare(b.nama_komponen)),
+    [kategoriOptions],
+  )
 
   const hppNum = parseNominal(hpp)
   const hargaNum = parseNominal(harga)
@@ -94,6 +93,7 @@ export default function FormTambah({
         await kirim('/api/hpp/komponen', 'POST', {
           nama_komponen: namaKomponen.trim(),
           kategori,
+          po_privilege: poPrivilege || null,
           id_lokasi: idLokasi,
           tipe: unit ? '' : tipe.trim().toUpperCase(),
           porsi: unit ? undefined : porsiNum,
@@ -204,12 +204,31 @@ export default function FormTambah({
                 className={`${modalInputCls} mt-1.5 ${!kategori ? 'text-muted-foreground' : ''}`}
               >
                 <option value="">Pilih kategori komponen...</option>
-                {kategoriOptions.map((kat) => (
-                  <option key={kat} value={kat} className="text-foreground">
-                    {kat}
+                {opsiKategori.map((kat) => (
+                  <option key={kat.kode} value={kat.kode} className="text-foreground">
+                    {kat.nama_komponen}
                   </option>
                 ))}
               </select>
+            </div>
+            <div>
+              <label htmlFor="tambah-privilege-po" className="block text-xs font-medium text-foreground">
+                Privilege PO (opsional)
+              </label>
+              <select
+                id="tambah-privilege-po"
+                value={poPrivilege}
+                onChange={(e) => setPoPrivilege(e.target.value)}
+                className={`${modalInputCls} mt-1.5`}
+              >
+                <option value="">Tanpa PO vendor</option>
+                {privilegePoOptions.map((privilege) => (
+                  <option key={privilege} value={privilege}>{privilege}</option>
+                ))}
+              </select>
+              <p className="mt-1 text-[11px] text-muted-foreground">
+                Komponen bertanda privilege akan muncul di PO Lainnya vendor yang cocok.
+              </p>
             </div>
           </>
         )}

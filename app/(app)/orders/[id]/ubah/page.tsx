@@ -3,7 +3,7 @@ import { requireRole } from '@/lib/auth/auth'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { listResep } from '@/lib/resep'
 import { listAlternatif, listHargaJualGrid, listHppKomponen, listHppPaket, listHppPrice, tanggalAcuan } from '@/lib/hpp'
-import { adalahOngkirHewan } from '@/lib/hpp-types'
+import { adalahOngkirHewan, jenisKambingEfektif } from '@/lib/hpp-types'
 import { mapHargaPaket } from '@/lib/harga-paket'
 import { ADDON_KATEGORI, listAdditionalUpgrade } from '@/lib/orders/addons'
 import { listKemitraan, listSumberInformasi } from '@/lib/sumber-informasi'
@@ -26,7 +26,7 @@ const toLocalInput = (iso: string | null) => {
   return `${wib.getUTCFullYear()}-${p(wib.getUTCMonth() + 1)}-${p(wib.getUTCDate())}T${p(wib.getUTCHours())}:${p(wib.getUTCMinutes())}`
 }
 
-const minKirim = () => toLocalInput(new Date(Date.now() + 60_000).toISOString())
+const minKirim = () => toLocalInput(new Date(Date.now() + 60_000).toISOString()).slice(0, 10)
 const minPenyembelihan = () => hariWIB(new Date())
 
 export default async function UbahOrderPage({ params }: { params: Promise<{ id: string }> }) {
@@ -34,11 +34,11 @@ export default async function UbahOrderPage({ params }: { params: Promise<{ id: 
   const { id } = await params
 
   const admin = createAdminClient()
-  const [{ data: order, error: eOrder }, { data: lines }, { data: items }, { data: paket }, { data: olahan }, addonsMaster, alternatif, komponenMaster, sumberInformasi, kemitraan, va] = await Promise.all([
+  const [{ data: order, error: eOrder }, { data: lines }, { data: items }, { data: paket }, { data: olahan }, alternatif, komponenMaster, sumberInformasi, kemitraan, va] = await Promise.all([
     admin
       .from('orders')
       .select(
-        'id_pesanan,status,tipe_pembayaran,metode_pembayaran,qty,diskon,harga_final,jarak_kirim_hewan,jarak_kirim_dekorasi,waktu_kirim,waktu_tiba,waktu_penyembelihan,stok_dilepas_at,id_lokasi,tanggal_transaksi,closing(id,nama_customer,no_hp,email_customer,alamat,jenis_customer,id_sumber_informasi,sumber_kemitraan,kota,wilayah,anak(nama_anak,tanggal_lahir,tempat_lahir,jenis_kelamin,nama_ayah,nama_ibu,keterangan))',
+        'id_pesanan,status,tipe_pembayaran,metode_pembayaran,qty,diskon,harga_final,jarak_kirim_hewan,jarak_kirim_dekorasi,jadwal_kirim,waktu_tiba,waktu_penyembelihan,stok_dilepas_at,id_lokasi,tanggal_transaksi,closing(id,nama_customer,no_hp,email_customer,alamat,jenis_customer,id_sumber_informasi,sumber_kemitraan,kota,wilayah,anak(nama_anak,tanggal_lahir,tempat_lahir,jenis_kelamin,nama_ayah,nama_ibu,keterangan))',
       )
       .eq('id_pesanan', id)
       .single(),
@@ -58,7 +58,6 @@ export default async function UbahOrderPage({ params }: { params: Promise<{ id: 
       .select('id_olahan,nama_olahan,kategori')
       .eq('is_active', true)
       .order('nama_olahan'),
-    listAdditionalUpgrade(admin, false),
     listAlternatif(admin),
     listHppKomponen(admin),
     listSumberInformasi(admin),
@@ -140,7 +139,7 @@ export default async function UbahOrderPage({ params }: { params: Promise<{ id: 
     tipe: order.tipe_pembayaran === 'CICILAN' ? 'CICILAN' : 'TUNAI',
     metode: (order as { metode_pembayaran?: string }).metode_pembayaran ?? '',
     diskon: Number(order.diskon) || 0,
-    waktuKirim: toLocalInput(order.waktu_kirim),
+    jadwalKirim: toLocalInput(order.jadwal_kirim).slice(0, 10),
     waktuTiba: toLocalInput(order.waktu_tiba).slice(11, 16),
     jarakKirimHewan: order.jarak_kirim_hewan == null ? '' : String(order.jarak_kirim_hewan),
     hargaKirimHewan,
@@ -153,10 +152,13 @@ export default async function UbahOrderPage({ params }: { params: Promise<{ id: 
   const scopeLokasi =
     (order as { id_lokasi?: string | null } | null)?.id_lokasi ?? idLokasi ?? undefined
   const tanggalOrder = (order as { tanggal_transaksi?: string }).tanggal_transaksi ?? undefined
+  // Katalog add-on mengikuti cabang order; baris nonaktif/arsip tetap dimuat
+  // agar add-on lama yang sudah dipakai tidak hilang dari form edit.
+  const addonsMaster = await listAdditionalUpgrade(admin, false, scopeLokasi)
   initial.tanggalTransaksi = tanggalOrder ?? ''
   initial.tanggalPenyembelihan = (order as { waktu_penyembelihan?: string | null }).waktu_penyembelihan?.slice(0, 10) ?? ''
   const stokDilepas = Boolean((order as { stok_dilepas_at?: string | null }).stok_dilepas_at)
-  const bayarEditable = sudahH1(order.waktu_kirim) && !stokDilepas && !TERMINAL.includes(order.status ?? '')
+  const bayarEditable = sudahH1(order.jadwal_kirim) && !stokDilepas && !TERMINAL.includes(order.status ?? '')
   const hargaMap = scopeLokasi
     ? await mapHargaPaket(admin, scopeLokasi, (paket ?? []).map((p) => p.id), tanggalAcuan(tanggalOrder))
     : new Map<string, number>()
@@ -175,49 +177,138 @@ export default async function UbahOrderPage({ params }: { params: Promise<{ id: 
   const { data: komponenOrder } = utama
     ? await admin
         .from('order_line_components')
-        .select('hpp_components_id,qty,harga_satuan,jenis')
+        .select('hpp_components_id,qty,harga_satuan,jenis,tipe')
         .eq('id_baris', utama.id_baris)
         .not('hpp_components_id', 'is', null)
-    : { data: [] as { hpp_components_id: string | null; qty: number; harga_satuan: number; jenis: string | null }[] }
+    : {
+        data: [] as {
+          hpp_components_id: string | null
+          qty: number
+          harga_satuan: number
+          jenis: string | null
+          tipe: string | null
+        }[],
+      }
   const grupById = new Map((alternatif ?? []).map((a) => [a.id, a.alternatif_grup]))
-  initial.jenisHewan = String(
+  const jenisSnapshot = String(
     (komponenOrder ?? []).find((k) => String(k.jenis ?? '').trim())?.jenis ?? '',
   )
-  const defaultQty = new Map(
-    (hpp.find((h) => h.id_paket === utama?.id_paket)?.rows ?? []).map((r) => [r.hpp_components_id, Number(r.qty)]),
+  // Samakan dengan nilai yang dikirim form (jenisHewanEfektif) supaya guard H-1 tidak
+  // menganggap jenis berubah padahal hanya field pembayaran yang diedit.
+  initial.jenisHewan = jenisKambingEfektif(
+    (paket ?? []).find((p) => p.id === utama?.id_paket)?.jenis,
+    jenisSnapshot,
   )
+  const tipePaket = String((paket ?? []).find((p) => p.id === utama?.id_paket)?.tipe ?? '')
   const snapshot = (komponenOrder ?? [])
     .filter(
-      (k): k is { hpp_components_id: string; qty: number; harga_satuan: number; jenis: string | null } =>
-        Boolean(k.hpp_components_id),
+      (k): k is {
+        hpp_components_id: string
+        qty: number
+        harga_satuan: number
+        jenis: string | null
+        tipe: string | null
+      } => Boolean(k.hpp_components_id),
     )
-    .map((k) => ({ id: k.hpp_components_id, qty: Number(k.qty) / qtyPaket, harga: Number(k.harga_satuan) }))
-  const sumHarga = snapshot.reduce((s, k) => s + k.harga * k.qty * qtyPaket, 0)
-  let customOrder = snapshot.length > 0 && Math.abs(sumHarga - (Number(utama?.harga_satuan) || 0) * qtyPaket) > 0.01
+    .map((k) => ({
+      id: k.hpp_components_id,
+      qty: Number(k.qty) / qtyPaket,
+      jenis: String(k.jenis ?? ''),
+      tipe: String(k.tipe ?? '') || tipePaket,
+    }))
+  const kunciVarian = (id: string, jenis: string, tipe: string) => `${id}|${jenis}|${tipe}`
+  const defaultById = new Map<string, number>()
+  const defaultSig = new Map<string, number>()
+  for (const r of hpp.find((h) => h.id_paket === utama?.id_paket)?.rows ?? []) {
+    defaultById.set(r.hpp_components_id, Number(r.qty))
+    if (grupById.has(r.hpp_components_id)) continue
+    const key = kunciVarian(r.hpp_components_id, r.jenis, r.tipe)
+    defaultSig.set(key, (defaultSig.get(key) ?? 0) + Number(r.qty))
+  }
+  let altQtyBeda = false
+  const snapshotSig = new Map<string, number>()
   for (const k of snapshot) {
     const g = grupById.get(k.id)
-    const def = defaultQty.get(k.id)
-    if (g && def == null) initial.pilihan[g] = k.id
-    if (def == null ? !g : Math.abs(def - k.qty) > 1e-9) customOrder = true
+    if (g) {
+      const def = defaultById.get(k.id)
+      if (def == null) initial.pilihan[g] = k.id
+      else if (Math.abs(def - k.qty) > 1e-9) altQtyBeda = true
+      continue
+    }
+    const key = kunciVarian(k.id, k.jenis, k.tipe)
+    snapshotSig.set(key, (snapshotSig.get(key) ?? 0) + k.qty)
+  }
+  const hargaMaster = utama ? hargaMap.get(utama.id_paket ?? '') : undefined
+  const tanggalValid = tanggalOrder != null && tanggalOrder !== '' && !isNaN(+new Date(tanggalOrder))
+  let customOrder = altQtyBeda
+  if (
+    snapshot.length > 0 &&
+    tanggalValid &&
+    hargaMaster != null &&
+    Math.abs((Number(utama?.harga_satuan) || 0) - hargaMaster) > 0.01
+  ) {
+    customOrder = true
+  }
+  if (
+    snapshot.length > 0 &&
+    (snapshotSig.size !== defaultSig.size ||
+      [...snapshotSig].some(([key, qty]) => {
+        const def = defaultSig.get(key)
+        return def == null || Math.abs(def - qty) > 1e-9
+      }))
+  ) {
+    customOrder = true
   }
   if (customOrder) {
-    if (snapshot.every((k) => Number.isInteger(k.qty))) {
-      initial.komponenCustom = snapshot.map((k) => ({ hpp_components_id: k.id, qty: k.qty }))
-    }
+    initial.komponenCustom = snapshot.map((k) => ({
+      hpp_components_id: k.id,
+      qty: Math.max(1, Math.round(k.qty)),
+      jenis: k.jenis,
+      tipe: k.tipe,
+    }))
   }
-  const addons = addonsMaster
-    .filter((a) => a.is_active || addonDipakai.has(a.id))
-    .map((a) => ({
-    id: a.id,
-    nama_paket: a.nama_produk,
-    tipe: null,
-    porsi: null,
-    anak: null,
-    jenis: null,
-    harga: a.harga_jual,
-    kategori: ADDON_KATEGORI,
-    deskripsi: null,
-  }))
+  const addonMasterIds = new Set(addonsMaster.map((a) => a.id))
+  const addonHilang = new Map<string, { nama: string; harga: number }>()
+  for (const li of rows) {
+    if (li.kategori === 'PAKET') continue
+    const idAddon = String(li.additional_upgrade_id ?? li.id_paket ?? '')
+    if (!idAddon || addonMasterIds.has(idAddon) || addonHilang.has(idAddon)) continue
+    addonHilang.set(idAddon, {
+      nama: String(li.nama_item ?? ''),
+      harga: Number(li.harga_satuan ?? 0),
+    })
+  }
+  const namaAddonHilang = new Set(
+    [...addonHilang.values()].map((v) => v.nama.trim().toLowerCase()),
+  )
+  const addons = [
+    ...addonsMaster
+      .filter((a) => a.is_active || addonDipakai.has(a.id))
+      .filter((a) => addonDipakai.has(a.id) || !namaAddonHilang.has(a.nama_produk.trim().toLowerCase()))
+      .map((a) => ({
+        id: a.id,
+        nama_paket: a.nama_produk,
+        tipe: null,
+        porsi: null,
+        anak: null,
+        jenis: null,
+        harga: a.harga_jual,
+        kategori: ADDON_KATEGORI,
+        deskripsi: null,
+      })),
+    // Master sudah dihapus permanen: tampilkan dari snapshot order lama.
+    ...[...addonHilang].map(([id, v]) => ({
+      id,
+      nama_paket: v.nama,
+      tipe: null,
+      porsi: null,
+      anak: null,
+      jenis: null,
+      harga: v.harga,
+      kategori: ADDON_KATEGORI,
+      deskripsi: null,
+    })),
+  ]
   const resep = (grupResep ?? []).map((g) => ({
     id_paket: g.id_paket,
     rows: g.rows.map((r) => ({
@@ -278,7 +369,7 @@ export default async function UbahOrderPage({ params }: { params: Promise<{ id: 
       orderId={order.id_pesanan}
       status={order.status}
       terminal={TERMINAL.includes(order.status ?? '')}
-      kunciOrder={sudahH1(order.waktu_kirim)}
+      kunciOrder={sudahH1(order.jadwal_kirim)}
       bayarEditable={bayarEditable}
       minKirim={minKirim()}
       minPenyembelihan={minPenyembelihan()}

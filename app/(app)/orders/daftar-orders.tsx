@@ -1,6 +1,7 @@
 'use client'
 
-import { useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { Card, CardContent } from '@/components/ui/card'
@@ -9,7 +10,6 @@ import {
   ArrowUpDown,
   CalendarDays,
   Check,
-  Camera,
   ChefHat,
   ChevronDown,
   ChevronUp,
@@ -19,22 +19,21 @@ import {
   FileText,
   Mail,
   MapPin,
-  Palette,
+  Package,
   Pencil,
   Phone,
   Printer,
-  RotateCw,
   Search,
-  SlidersHorizontal,
   Trash2,
   Truck,
   X,
 } from 'lucide-react'
 import { ORDER_STATUS } from '@/lib/orders/status'
-import { tenggatLabel, hariWIB, sudahH1, waMeLink, ekorOrder, ekorOrderLine } from '@/lib/closing'
+import { tenggatLabel, hariWIB, sudahH1, waMeLink, ekorOrder, ekorOrderLine, STATUS_LABEL, type StatusClosing } from '@/lib/closing'
 import { fmtDate, fmtNum, fmtRp } from '@/lib/utils/format'
 import type { PembayaranRow, Tagihan } from '@/lib/payments/types'
-import type { JenisPo, PoData } from '@/lib/po'
+import type { JenisPoTampil, PoData } from '@/lib/po'
+import { jenisPoTersedia } from '@/lib/hpp-types'
 import { Button } from '@/components/ui/button'
 import {
   Sheet,
@@ -63,6 +62,7 @@ export type OrderLine = {
   id_baris: string
   nama_item: string
   kategori: string
+  jenis_baris?: string | null
   qty: number
   harga_satuan: number
   hpp_satuan?: number
@@ -100,7 +100,7 @@ export type OrderRow = {
   harga_final: number | null
   qty: number | null
   diskon: number | null
-  waktu_kirim: string | null
+  jadwal_kirim: string | null
   waktu_tiba: string | null
   waktu_penyembelihan: string | null
   tanggal_transaksi: string | null
@@ -114,11 +114,13 @@ export type OrderRow = {
 }
 
 const PILL_ORDER: Record<string, string> = {
-  PENDING:  'border-brand/40 bg-brand/5 text-brand',
+  BELUM_DIPROSES: 'border-pink-300 bg-pink-50 text-pink-700',
   DIPROSES: 'border-emas/70 bg-emas/15 text-maroon',
   SELESAI:  'border-hijau/70 bg-hijau/15 text-[#050505]',
   BATAL:    'border-red-300 bg-red-50 text-red-700',
 }
+
+const labelStatus = (s: string) => STATUS_LABEL[s as StatusClosing] ?? s
 
 // Status pembayaran: dibedakan tegas (lunas vs belum) lewat warna + label + ikon.
 const PILL_BAYAR: Record<string, string> = {
@@ -148,6 +150,13 @@ const OLAHAN_LABEL: Record<string, string> = {
   OLAHAN_AYAM: 'ayam',
   OLAHAN_TELUR: 'telur',
 }
+
+// Menu "Cetak & PO": urutan mengikuti mockup, isi disaring per order.
+const PO_MENU: { jenis: JenisPoTampil; label: string; Icon: typeof Truck }[] = [
+  { jenis: 'hewan', label: 'PO Hewan', Icon: Truck },
+  { jenis: 'masak', label: 'PO Masak', Icon: ChefHat },
+  { jenis: 'lainnya', label: 'PO Lainnya', Icon: Package },
+]
 
 const paketOf = (li: OrderLine) =>
   Array.isArray(li.paket) ? (li.paket[0] ?? null) : (li.paket ?? null)
@@ -186,10 +195,10 @@ function SectionHeading({ children }: { children: ReactNode }) {
 // Filter "terlambat" ada di tabel counts + rows; tanpa tombol ini tidak pernah terpakai.
 const TERLAMBAT_FILTERS = ['terlambat', 'semua', ...ORDER_STATUS] as const
 
-const terlambat = (o: Pick<OrderRow, 'status' | 'waktu_kirim'>) => {
-  if (!o.waktu_kirim || TERMINAL.includes(o.status ?? '')) return false
+const terlambat = (o: Pick<OrderRow, 'status' | 'jadwal_kirim'>) => {
+  if (!o.jadwal_kirim || TERMINAL.includes(o.status ?? '')) return false
   // Bandingkan hari WIB (server & browser wajib sama).
-  return hariWIB(o.waktu_kirim) < hariWIB(new Date())
+  return hariWIB(o.jadwal_kirim) < hariWIB(new Date())
 }
 
 export default function DaftarOrders({
@@ -235,8 +244,10 @@ export default function DaftarOrders({
   }
   const [open, setOpen] = useState<number | null>(null)
   const [suratId, setSuratId] = useState<number | null>(null)
-  const [poDialog, setPoDialog] = useState<{ jenis: JenisPo; orderId: number; data: PoData } | null>(null)
+  const [poDialog, setPoDialog] = useState<{ jenis: JenisPoTampil; orderId: number; data: PoData } | null>(null)
   const [poMuat, setPoMuat] = useState<string | null>(null)
+  // Menu PO terbuka: posisi fixed dihitung saat klik agar tidak terpotong overflow kartu.
+  const [poMenu, setPoMenu] = useState<{ id: number; top: number; left: number } | null>(null)
   const [filter, setFilter] = useState('semua')
   const [cari, setCari] = useState('')
   const [sort, setSort] = useState<'kirim' | 'baru'>('baru')
@@ -248,9 +259,17 @@ export default function DaftarOrders({
   const [hapusIds, setHapusIds] = useState<number[]>([])
   const [hapusBusy, setHapusBusy] = useState(false)
 
+  useEffect(() => {
+    if (!poMenu) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setPoMenu(null)
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [poMenu])
+
   function bisaHapus(o: OrderRow) {
-    if (!canDelete || o.status === 'SELESAI') return false
-    if ((tagihan[o.id_pesanan]?.statusBayar ?? 'BELUM_BAYAR') !== 'BELUM_BAYAR') return false
+    if (!canDelete || o.status === 'SELESAI' || o.stok_dilepas_at) return false
     if (role === 'seo') return o.closer_id === userId
     if ((role === 'cso' || role === 'branch_manager') && idLokasi) {
       return o.id_lokasi === idLokasi
@@ -269,7 +288,7 @@ export default function DaftarOrders({
     const c: Record<string, number> = { total: orders.length, terlambat: 0 }
     for (const s of ORDER_STATUS) c[s] = 0
     for (const o of orders) {
-      c[o.status ?? 'PENDING'] = (c[o.status ?? 'PENDING'] ?? 0) + 1
+      c[o.status ?? 'BELUM_DIPROSES'] = (c[o.status ?? 'BELUM_DIPROSES'] ?? 0) + 1
       if (terlambat(o)) c.terlambat += 1
     }
     return c
@@ -281,7 +300,7 @@ export default function DaftarOrders({
         ? [...orders]
         : filter === 'terlambat'
           ? orders.filter(terlambat)
-          : orders.filter((o) => (o.status ?? 'PENDING') === filter)
+          : orders.filter((o) => (o.status ?? 'BELUM_DIPROSES') === filter)
     const q = cari.trim().toLowerCase()
     if (q) {
       r = r.filter((o) =>
@@ -294,13 +313,16 @@ export default function DaftarOrders({
     }
     r.sort((a, b) =>
       sort === 'kirim'
-        ? +new Date(a.waktu_kirim ?? a.created_at) - +new Date(b.waktu_kirim ?? b.created_at)
+        ? +new Date(a.jadwal_kirim ?? a.created_at) - +new Date(b.jadwal_kirim ?? b.created_at)
         : +new Date(b.created_at) - +new Date(a.created_at),
     )
     return r
   }, [orders, filter, cari, sort])
 
   const bisaDihapusTampil = canDelete ? rows.filter(bisaHapus).map((o) => o.id_pesanan) : []
+  const berbayarIds = hapusIds.filter(
+    (id) => (tagihan[id]?.statusBayar ?? 'BELUM_BAYAR') !== 'BELUM_BAYAR',
+  )
   const semuaDipilih =
     bisaDihapusTampil.length > 0 && bisaDihapusTampil.every((id) => pilih.has(id))
 
@@ -358,7 +380,12 @@ export default function DaftarOrders({
       const res = await fetch('/api/orders/hapus-batch', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ids: hapusIds }),
+        body: JSON.stringify({
+          ids: hapusIds,
+          konfirmasi_bayar: hapusIds.some(
+            (id) => (tagihan[id]?.statusBayar ?? 'BELUM_BAYAR') !== 'BELUM_BAYAR',
+          ),
+        }),
       })
       const json = await res.json().catch(() => null)
       if (!res.ok) {
@@ -495,7 +522,7 @@ export default function DaftarOrders({
                   }`}
                 >
                   {isLate && <AlertTriangle className="size-3.5" aria-hidden />}
-                  {s === 'semua' ? 'Semua' : isLate ? 'Terlambat' : s}
+                  {s === 'semua' ? 'Semua' : isLate ? 'Terlambat' : labelStatus(s)}
                   <span className={filter === s ? 'opacity-80' : 'text-muted-foreground'}>{n}</span>
                 </button>
               )
@@ -530,8 +557,8 @@ export default function DaftarOrders({
       {rows.length ? (
         <ul className="space-y-3">
           {rows.map((o) => {
-            const status = o.status ?? 'PENDING'
-            const kunci = sudahH1(o.waktu_kirim)
+            const status = o.status ?? 'BELUM_DIPROSES'
+            const kunci = sudahH1(o.jadwal_kirim)
             const rilisGagal = Boolean(o.stok_rilis_error) && !o.stok_dilepas_at
             const isOpen = open === o.id_pesanan
             const email = o.closing?.email_customer ?? null
@@ -546,10 +573,11 @@ export default function DaftarOrders({
             const anakList = anak[String(o.closing?.id ?? '')] ?? []
             const opsi = ORDER_STATUS.filter((s) => s !== status)
             const lines = o.order_lines ?? []
+            const poItems = jenisPoTersedia(lines, Boolean(o.jadwal_kirim))
             const utama = lines.find((li) => li.kategori === 'PAKET')
             const nAddon = lines.filter((li) => li.kategori !== 'PAKET').length
             const ekor = ekorOf(lines)
-            const tg = tenggatLabel(o.waktu_kirim)
+            const tg = tenggatLabel(o.jadwal_kirim)
             const final = NONAKTIF.includes(status)
             const tag = tagihan[o.id_pesanan]
             const lunas = tag?.statusBayar === 'LUNAS' || (tag != null && tag.sisaBayar <= 0)
@@ -580,7 +608,7 @@ export default function DaftarOrders({
               tag?.statusBayar === 'ON_PROGRESS' ||
               (terbayar > 0 && sisa > 0) ||
               o.tipe_pembayaran === 'CICILAN'
-  async function bukaPo(jenis: JenisPo, id: number) {
+  async function bukaPo(jenis: JenisPoTampil, id: number) {
     const kunci = `${jenis}:${id}`
     setPoMuat(kunci)
     setError(null)
@@ -591,7 +619,9 @@ export default function DaftarOrders({
         setError(json?.error ?? `Gagal memuat PO ${jenis}`)
         return
       }
-      setPoDialog({ jenis, orderId: id, data: (json.po ?? json.preview) as PoData })
+      // PO Lainnya butuh seluruh daftar add-on + status pilihan, bukan hanya item tersimpan.
+      const data = (jenis === 'lainnya' ? json.preview : (json.po ?? json.preview)) as PoData
+      setPoDialog({ jenis, orderId: id, data })
     } finally {
       setPoMuat((k) => (k === kunci ? null : k))
     }
@@ -615,7 +645,7 @@ export default function DaftarOrders({
                               title={
                                 bisaHapus(o)
                                   ? 'Pilih pesanan ini'
-                                  : 'Hanya pesanan belum bayar yang bisa dihapus'
+                                  : 'Pesanan selesai atau yang stoknya sudah keluar tidak bisa dihapus'
                               }
                               className="size-5 shrink-0 cursor-pointer accent-red-500 disabled:cursor-not-allowed disabled:opacity-40"
                             />
@@ -676,7 +706,7 @@ export default function DaftarOrders({
                         <dt className="text-[11px] tracking-wide text-muted-foreground uppercase">Kirim</dt>
                         <dd className="flex items-center gap-1.5 text-sm tabular-nums">
                           <CalendarDays className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
-                          {fmtDate(o.waktu_kirim)}
+                          {fmtDate(o.jadwal_kirim)}
                         </dd>
                       </div>
                       <div className="min-w-0">
@@ -739,30 +769,59 @@ export default function DaftarOrders({
                           <FileText className="size-4 text-muted-foreground" aria-hidden />
                           Detail Order
                         </button>
-                        {canPo && (
-                          <>
-                            {([
-                              ['hewan', 'PO Hewan', Truck],
-                              ['masak', 'PO Masak', ChefHat],
-                              ['dekorasi', 'PO Dekorasi', Palette],
-                              ['fotografer', 'PO Fotografer', Camera],
-                            ] as const).map(([jenis, label, Icon]) => {
-                              const loading = poMuat === `${jenis}:${o.id_pesanan}`
-                              return (
-                                <button
-                                  key={jenis}
-                                  type="button"
-                                  disabled={loading}
-                                  onClick={() => void bukaPo(jenis, o.id_pesanan)}
-                                  className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-input px-3 text-sm font-medium hover:bg-muted focus-visible:ring-2 focus-visible:ring-emas focus-visible:outline-none disabled:opacity-50"
-                                >
-                                  <Icon className="size-4 text-muted-foreground" aria-hidden />
-                                  {loading ? 'Memuat…' : label}
-                                </button>
-                              )
-                            })}
-                          </>
+                        {canPo && poItems.length > 0 && (
+                          <button
+                            type="button"
+                            aria-haspopup="menu"
+                            aria-expanded={poMenu?.id === o.id_pesanan}
+                            onClick={(e) => {
+                              if (poMenu?.id === o.id_pesanan) {
+                                setPoMenu(null)
+                                return
+                              }
+                              const r = e.currentTarget.getBoundingClientRect()
+                              setPoMenu({ id: o.id_pesanan, top: r.bottom + 4, left: r.left })
+                            }}
+                            className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-input px-3 text-sm font-medium hover:bg-muted focus-visible:ring-2 focus-visible:ring-emas focus-visible:outline-none"
+                          >
+                            <Printer className="size-4 text-muted-foreground" aria-hidden />
+                            Cetak &amp; PO
+                            <ChevronDown className="size-4 text-muted-foreground" aria-hidden />
+                          </button>
                         )}
+                        {canPo && poMenu && poMenu.id === o.id_pesanan &&
+                          createPortal(
+                            <>
+                              <div className="fixed inset-0 z-40" aria-hidden onClick={() => setPoMenu(null)} />
+                              <div
+                                role="menu"
+                                aria-label="Cetak & PO"
+                                style={{ top: poMenu.top, left: poMenu.left }}
+                                className="fixed z-50 w-56 rounded-lg border bg-card p-1 shadow-lg"
+                              >
+                                {PO_MENU.filter((m) => poItems.includes(m.jenis)).map(({ jenis, label, Icon }) => {
+                                  const loading = poMuat === `${jenis}:${o.id_pesanan}`
+                                  return (
+                                    <button
+                                      key={jenis}
+                                      type="button"
+                                      role="menuitem"
+                                      disabled={loading}
+                                      onClick={() => {
+                                        setPoMenu(null)
+                                        void bukaPo(jenis, o.id_pesanan)
+                                      }}
+                                      className="flex min-h-11 w-full items-center gap-2 rounded-md px-3 text-left text-sm font-medium hover:bg-muted focus-visible:ring-2 focus-visible:ring-emas focus-visible:outline-none disabled:opacity-50"
+                                    >
+                                      <Icon className="size-4 text-muted-foreground" aria-hidden />
+                                      {loading ? 'Memuat…' : label}
+                                    </button>
+                                  )
+                                })}
+                              </div>
+                            </>,
+                            document.body,
+                          )}
                       </div>
                       <div className="flex flex-wrap gap-2">
                         <button
@@ -882,8 +941,7 @@ export default function DaftarOrders({
                               {([
                                 ['hewan', 'PO Hewan', Truck],
                                 ['masak', 'PO Masak', ChefHat],
-                                ['dekorasi', 'PO Dekorasi', Palette],
-                                ['fotografer', 'PO Fotografer', Camera],
+                                ['lainnya', 'PO Lainnya', Package],
                               ] as const).map(([jenis, label, Icon]) => {
                                 const loading = poMuat === `${jenis}:${o.id_pesanan}`
                                 return (
@@ -1293,7 +1351,7 @@ export default function DaftarOrders({
                                 onClick={() => ubahStatus(o.id_pesanan, s)}
                                 className="inline-flex min-h-11 items-center rounded-lg border border-input bg-background px-3 text-sm font-medium hover:bg-emas/10 focus-visible:ring-2 focus-visible:ring-emas focus-visible:outline-none disabled:opacity-50"
                               >
-                                {saving === o.id_pesanan ? 'Menyimpan…' : s}
+                            {saving === o.id_pesanan ? 'Menyimpan…' : labelStatus(s)}
                               </button>
                             ))}
                           </div>
@@ -1309,7 +1367,7 @@ export default function DaftarOrders({
       ) : (
         <Card>
           <CardContent className="px-4 py-10 text-center">
-            <p className="text-lg font-medium">Belum ada pesanan{filter === 'semua' ? '' : filter === 'terlambat' ? ' yang terlambat' : ` berstatus ${filter}`}</p>
+            <p className="text-lg font-medium">Belum ada pesanan{filter === 'semua' ? '' : filter === 'terlambat' ? ' yang terlambat' : ` berstatus ${labelStatus(filter)}`}</p>
             <p className="mt-1 text-sm text-muted-foreground">Pesanan dibuat dari menu Closing.</p>
           </CardContent>
         </Card>
@@ -1338,6 +1396,7 @@ export default function DaftarOrders({
 
       <KonfirmasiHapusOrders
         ids={hapusIds}
+        berbayarIds={berbayarIds}
         busy={hapusBusy}
         onClose={() => setHapusIds([])}
         onHapus={() => void hapusTerpilih()}

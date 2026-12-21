@@ -16,8 +16,7 @@ export type PengeluaranRow = {
   created_by?: string | null
   id_po: string | null
   id_po_masak: string | number | null
-  id_po_fotografer?: string | number | null
-  id_po_dekorasi?: string | number | null
+  id_po_lainnya?: string | number | null
   jurnal_sync_status?: string | null
   jurnal_sync_error?: string | null
   jurnal_id?: string | null
@@ -31,7 +30,7 @@ const inputCls =
   'h-10 w-full rounded-lg border border-input bg-white px-3 text-[15px] focus-visible:ring-2 focus-visible:ring-emas focus-visible:outline-none'
 
 function isPo(r: PengeluaranRow) {
-  return Boolean(r.id_po || r.id_po_masak || r.id_po_fotografer || r.id_po_dekorasi)
+  return Boolean(r.id_po || r.id_po_masak || r.id_po_lainnya)
 }
 
 function syncLabel(s?: string | null) {
@@ -313,7 +312,7 @@ export default function PengeluaranClient({
                     <td className="px-4 py-3 text-right whitespace-nowrap tabular-nums">{fmtRp(Number(r.amount ?? 0))}</td>
                     <td className="px-4 py-3">
                       <span className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-semibold ${po ? 'border-slate-200 bg-slate-100 text-slate-600' : 'border-emerald-200 bg-emerald-50 text-emerald-700'}`}>
-                        {r.id_po ? 'PO Hewan' : r.id_po_masak ? 'PO Masak' : r.id_po_dekorasi ? 'PO Dekorasi' : r.id_po_fotografer ? 'PO Fotografer' : 'Manual'}
+                        {r.id_po ? 'PO Hewan' : r.id_po_masak ? 'PO Masak' : r.id_po_lainnya ? 'PO Lainnya' : 'Manual'}
                       </span>
                     </td>
                     <td className="px-4 py-3">

@@ -1,14 +1,23 @@
-export type JenisPo = 'hewan' | 'masak' | 'dekorasi' | 'fotografer'
+export type JenisPo = 'hewan' | 'masak'
+// PO generik add-on. Bukan anggota KONFIG_PO agar 4 jenis lama tetap utuh.
+export type JenisPoLainnya = 'lainnya'
+export type JenisPoTampil = JenisPo | JenisPoLainnya
 
 export type PoItem = {
   nama_customer: string | null
   item: string
   keterangan: string | null
-  jam_kirim: string | null
   tgl_penyembelihan: string | null
   tgl_kirim: string | null
   harga: number
   qty: number
+  // Hanya dipakai PO Lainnya: penautan ke baris order + status pilihan di dialog.
+  id_baris?: string
+  coa_id?: string | null
+  dipilih?: boolean
+  terkunci_vendor?: string | null
+  po_privilege?: string | null
+  tidak_cocok_vendor?: boolean
 }
 
 export const KONFIG_PO: Record<JenisPo, {
@@ -41,30 +50,35 @@ export const KONFIG_PO: Record<JenisPo, {
     awalanNoPo: 'M',
     label: 'masak',
   },
-  dekorasi: {
-    tabel: 'po_dekorasi',
-    tabelVendor: 'vendor',
-    privilege: 'DEKORASI',
-    kategori: 'DEKORASI',
-    coa: 'Pendapatan Lain-lain',
-    kolomExpense: 'id_po_dekorasi',
-    awalanNoPo: 'D',
-    label: 'dekorasi',
-  },
-  fotografer: {
-    tabel: 'po_fotografer',
-    tabelVendor: 'vendor',
-    privilege: 'FOTOGRAFER',
-    kategori: 'FOTOGRAFER',
-    coa: 'Pendapatan Lain-lain',
-    kolomExpense: 'id_po_fotografer',
-    awalanNoPo: 'F',
-    label: 'fotografer',
-  },
 }
+
+// PO Lainnya: satu tabel, satu set kode untuk semua add-on non hewan/masak.
+export const KONFIG_PO_LAINNYA = {
+  tabel: 'po_lainnya',
+  tabelVendor: 'vendor',
+  kategori: 'ADDON',
+  coa: 'Pendapatan Lain-lain',
+  kolomExpense: 'id_po_lainnya',
+  awalanNoPo: 'L',
+  label: 'lainnya',
+} as const
 
 export const nomorPo = (tgl: string, idPesanan: number, jenis: JenisPo = 'hewan') =>
   KONFIG_PO[jenis].awalanNoPo + tgl.replace(/-/g, '').slice(2) + String(idPesanan).padStart(4, '0')
+
+// Suffix vendor menjaga keunikan saat satu order punya beberapa PO (vendor berbeda).
+export const nomorPoLainnya = (tgl: string, idPesanan: number, idVendor: number) =>
+  KONFIG_PO_LAINNYA.awalanNoPo +
+  tgl.replace(/-/g, '').slice(2) +
+  String(idPesanan).padStart(4, '0') +
+  '-' +
+  idVendor
+
+export const labelPoLainnya = (items: { item: string }[]) => {
+  const nama = [...new Set(items.map((it) => String(it.item ?? '').trim()).filter(Boolean))]
+  const teks = nama.join(' / ')
+  return teks.length > 60 ? `${teks.slice(0, 57)}…` : teks
+}
 
 export const totalPo = (items: PoItem[]) =>
   items.reduce((s, it) => s + Number(it.harga) * Number(it.qty), 0)

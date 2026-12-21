@@ -30,7 +30,9 @@ export default function LaporanBranch(props: LaporanBranchProps) {
       ? props.lokasi.some((lok) => lok.id_lokasi === lokasiParam)
         ? lokasiParam
         : (props.lokasi[0]?.id_lokasi ?? '')
-      : undefined
+      : props.role === 'branch_manager'
+        ? props.lokasiTerikat
+        : undefined
   const l = useLaporanBranch({
     ...props,
     cabangAwal,
@@ -102,7 +104,7 @@ export default function LaporanBranch(props: LaporanBranchProps) {
               className={inputCls}
             />
           </label>
-          {props.role !== 'finance' && (
+          {props.role !== 'finance' && props.role !== 'branch_manager' && (
             <label className="min-w-44">
               <span className="mb-1 block text-xs text-muted-foreground">Cabang</span>
               <select

@@ -4,7 +4,9 @@ export type AddonIn = { id_paket: string; qty: number }
 
 export type InventoryIn = { sku: string; qty: number; harga: number }
 
-export type KomponenCustomIn = { hpp_components_id: string; qty: number }
+// Varian per baris custom (A: satu order boleh punya Hewan Betina A + Hewan Betina B).
+// jenis/tipe kosong = ikut varian level order.
+export type KomponenCustomIn = { hpp_components_id: string; qty: number; jenis?: string; tipe?: string }
 
 export type { HppOverrideIn }
 
@@ -18,7 +20,7 @@ export type RincianIn = {
   hpp_overrides?: HppOverrideIn[]
   // Rute B: komponen pilihan user untuk grup alternatif yang tersisa (NGEMIX).
   pilihan_komponen?: string[]
-  // Jenis hewan (Betina/Jantan); kosong = pakai jenis dari paket.
+  // Jenis hewan (Betina/Jantan); kosong = pakai jenis dari paket (hanya bila paket berisi betina/jantan).
   jenis_hewan?: string
   // Custom: daftar komponen eksplisit pengganti komposisi paket + jumlah porsi.
   // Non-empty = mode custom penuh (abaikan hpp_overrides/pilihan_komponen).
@@ -45,7 +47,7 @@ export type OrderDetailIn = RincianIn & {
   closing_id: number | null
   tanggal_transaksi?: string
   waktu_penyembelihan?: string | null
-  waktu_kirim: string
+  jadwal_kirim: string
   waktu_tiba: string
   userId: string
   idLokasi: string
@@ -53,7 +55,7 @@ export type OrderDetailIn = RincianIn & {
 
 export type EditRincianIn = RincianIn & {
   waktu_penyembelihan: string | null
-  waktu_kirim: string
+  jadwal_kirim: string
   waktu_tiba: string
 }
 
@@ -71,6 +73,8 @@ export type LineComponent = {
   hpp_components_id: string | null
   // Snapshot variant for HEWAN; non-variant components use empty string.
   jenis: string
+  // Snapshot tipe varian (A–E); kosong untuk komponen tanpa varian.
+  tipe: string
 }
 
 // Hasil resolveRincian: rincian yang sudah divalidasi dari DB + total dihitung server.
@@ -144,4 +148,11 @@ export type RincianOk = {
   harga_final: number
 
   warnings: string[]
+}
+
+// Snapshot add-on dari baris order lama: dipakai saat master sudah dihapus permanen.
+export type AddonSnapshot = {
+  nama_produk: string
+  harga_jual: number
+  hpp: number
 }

@@ -48,7 +48,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     'hewan',
     scope.admin,
     scope.orderId,
-    { nama_vendor: idVendor, rekening: typeof body.rekening === 'string' ? body.rekening : null },
+    { nama_vendor: idVendor },
     auth.userId,
   )
   if (hasil.error) return NextResponse.json({ error: hasil.error }, { status: 400 })

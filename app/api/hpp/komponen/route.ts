@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server'
 import { bolehSemuaLokasi, lokasiDari, requireApiRole } from '@/lib/auth/auth'
 import { createAdminClient } from '@/lib/supabase/admin'
-import { createKomponenHarga } from '@/lib/hpp'
+import { createKomponenHarga, hapusKomponenHarga } from '@/lib/hpp'
 
 const ROLES = ['cso', 'branch_manager']
 
@@ -22,6 +22,7 @@ export async function POST(req: Request) {
   const r = await createKomponenHarga(createAdminClient(), {
     nama_komponen: body?.nama_komponen,
     kategori: body?.kategori,
+    po_privilege: body?.po_privilege,
     id_lokasi: idLokasi,
     jenis: body?.jenis,
     tipe: body?.tipe,
@@ -33,4 +34,14 @@ export async function POST(req: Request) {
   })
   if (!r.ok) return NextResponse.json({ error: r.error }, { status: r.status })
   return NextResponse.json({ ok: true, id: r.id })
+}
+
+export async function DELETE(req: Request) {
+  const auth = await requireApiRole(ROLES)
+  if ('error' in auth) return NextResponse.json({ error: auth.error }, { status: auth.status })
+
+  const body = await req.json().catch(() => null)
+  const r = await hapusKomponenHarga(createAdminClient(), String(body?.id ?? ''))
+  if (!r.ok) return NextResponse.json({ error: r.error }, { status: r.status })
+  return NextResponse.json({ ok: true })
 }

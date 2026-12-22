@@ -97,9 +97,11 @@ export default async function BranchOperationPage() {
     ]),
   ) as Record<string, string | null>
 
-  const kasMasukScoped = scopeLokasi
-    ? ((kasMasuk ?? []) as PembayaranKasRow[]).filter((p) => lokasiOrder[p.order_id] === scopeLokasi)
-    : ((kasMasuk ?? []) as PembayaranKasRow[])
+  const kasMasukScoped = ((kasMasuk ?? []) as PembayaranKasRow[]).filter(
+    (p) =>
+      (!scopeLokasi || lokasiOrder[p.order_id] === scopeLokasi) &&
+      statusMap[String(p.order_id)] !== 'BATAL',
+  )
 
   const paketRows: PaketRow[] = (
     (paketLines ?? []) as {

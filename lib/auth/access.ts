@@ -33,7 +33,7 @@ export const HOME_BY_ROLE: Record<string, string> = {
     cso: '/closing',
     finance: '/laporan-penjualan',
     inventory: '/inventory/dashboard',
-    branch_manager: '/closing',
+    branch_manager: '/laporan-penjualan',
     branch_operation: '/laporan-penjualan',
 }
 

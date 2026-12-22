@@ -83,6 +83,18 @@ export const labelPoLainnya = (items: { item: string }[]) => {
 export const totalPo = (items: PoItem[]) =>
   items.reduce((s, it) => s + Number(it.harga) * Number(it.qty), 0)
 
+// Harga manual dari form menang bila valid (> 0); selain itu pakai harga master.
+export const hargaPoEfektif = (master: number, input: unknown): number => {
+  const n = Number(input)
+  return Number.isFinite(n) && n > 0 ? n : Number(master)
+}
+
+// Buang item yang dipindah ke PO lain; item tanpa id_baris tidak bisa dipindah.
+export const tanpaItemPo = <T extends { id_baris?: string }>(
+  items: T[],
+  ids: ReadonlySet<string>,
+): T[] => items.filter((it) => !it.id_baris || !ids.has(it.id_baris))
+
 const URUTAN_OLAHAN = ['OLAHAN_DAGING', 'OLAHAN_TULANG_JEROAN']
 
 export const gabungKeteranganOlahan = (

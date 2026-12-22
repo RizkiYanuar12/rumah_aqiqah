@@ -70,6 +70,7 @@ export default function DaftarPenjualan({
     const q = cari.trim().toLowerCase()
     return initialRows
       .filter((r) => {
+        if (statusMap[String(r.id_pesanan)] === 'BATAL') return false
         if (cabang && r.id_lokasi !== cabang) return false
         if (produk && r.nama_produk !== produk) return false
         if (!q) return true
@@ -84,7 +85,7 @@ export default function DaftarPenjualan({
         if (order) return order
         return String(a.nama_produk ?? '').localeCompare(String(b.nama_produk ?? ''))
       })
-  }, [initialRows, cabang, produk, cari])
+  }, [initialRows, cabang, produk, cari, statusMap])
 
   const totalHal = Math.max(1, Math.ceil(terurut.length / perHalaman))
   const halAktif = Math.min(hal, totalHal)

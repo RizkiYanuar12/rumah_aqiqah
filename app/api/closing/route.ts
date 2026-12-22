@@ -154,7 +154,7 @@ export async function POST(req: Request) {
 
   const { data: created, error: eCreate } = await admin
     .from('closing')
-    .insert({ nama_customer: nama, no_hp, email_customer: email, alamat, jenis_customer: jenisCustomer, kota: cabang.nama, wilayah: idCabang, id_sumber_informasi: idSumber, sumber_kemitraan: sumber.sumberKemitraan, created_by: auth.userId, status: 'BELUM_DIPROSES' })
+    .insert({ nama_customer: nama, no_hp, email_customer: email, alamat, jenis_customer: jenisCustomer, kota: cabang.nama, wilayah: idCabang, id_sumber_informasi: idSumber, sumber_kemitraan: sumber.sumberKemitraan, created_by: auth.userId, status: 'BELUM DIPROSES' })
     .select('id,nama_customer,no_hp,email_customer,alamat,jenis_customer,kota,wilayah,id_sumber_informasi,sumber_kemitraan,status,created_by,created_at')
     .single()
   if (eCreate || !created) {

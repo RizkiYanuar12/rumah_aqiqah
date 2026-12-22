@@ -158,6 +158,7 @@ export default function PoDokumen({
           id_vendor: Number(vendor),
           label,
           id_baris: tabelItems.map((it) => it.id_baris),
+          harga: tabelItems.map((it) => Number(it.harga)),
           keterangan: tabelItems.map((it) => ketMap[it.id_baris ?? ''] ?? ''),
         }
       : {
@@ -331,7 +332,9 @@ export default function PoDokumen({
                 {items.map((it) => {
                   const kunci = it.id_baris ?? ''
                   const tidakCocokVendor = !!it.tidak_cocok_vendor
-                  const terkunci = !!it.terkunci_vendor || (tidakCocokVendor && !pilih[kunci])
+                  const sudahDiVendor = !!it.terkunci_vendor
+                  // Item milik PO vendor lain tetap bisa dicentang untuk dipindahkan.
+                  const terkunci = tidakCocokVendor && !pilih[kunci]
                   return (
                     <label
                       key={kunci}
@@ -350,7 +353,7 @@ export default function PoDokumen({
                       <span className="tabular-nums">
                         {Number(it.harga) > 0 ? fmtRp(it.harga) : '-'}
                       </span>
-                      {terkunci && (
+                      {sudahDiVendor && (
                         <span className="text-amber-700">· sudah di PO {it.terkunci_vendor}</span>
                       )}
                       {tidakCocokVendor && !it.terkunci_vendor && (
@@ -405,7 +408,29 @@ export default function PoDokumen({
                       )}
                     </td>
                     <td className="border border-neutral-300 px-2 py-1.5 text-right whitespace-nowrap tabular-nums">
-                      {Number(it.harga) > 0 ? fmtRp(it.harga) : '-'}
+                      {lainnya && editable ? (
+                        <input
+                          type="number"
+                          min={0}
+                          inputMode="numeric"
+                          value={Number(it.harga) || ''}
+                          onChange={(e) =>
+                            setItems((prev) =>
+                              prev.map((x) =>
+                                x.id_baris === it.id_baris
+                                  ? { ...x, harga: Number(e.target.value) }
+                                  : x,
+                              ),
+                            )
+                          }
+                          aria-label={`Harga ${it.item}`}
+                          className="w-24 border-b border-dotted border-neutral-500 bg-transparent px-1 py-0.5 text-right tabular-nums focus:outline-none"
+                        />
+                      ) : Number(it.harga) > 0 ? (
+                        fmtRp(it.harga)
+                      ) : (
+                        '-'
+                      )}
                     </td>
                     <td className="border border-neutral-300 px-2 py-1.5 text-right tabular-nums">{it.qty}</td>
                     <td className="border border-neutral-300 px-2 py-1.5 text-right whitespace-nowrap tabular-nums">

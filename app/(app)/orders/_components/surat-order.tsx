@@ -21,6 +21,9 @@ export type SuratAnak = {
 const OLAHAN_LABEL: Record<string, string> = {
   OLAHAN_DAGING: 'daging',
   OLAHAN_TULANG_JEROAN: 'tulang/jeroan',
+  OLAHAN_TUMIS: 'tumis',
+  OLAHAN_TELUR: 'telur',
+  OLAHAN_AYAM: 'ayam'
 }
 
 const TRACKING: Record<string, string> = {
@@ -71,7 +74,9 @@ export default function SuratOrder({
   closerNama?: string | null
   onClose: () => void
 }) {
-  const lines = (order.order_lines ?? []).filter((li) => li.kategori === 'PAKET')
+  const lines = (order.order_lines ?? []).filter(
+    (li) => li.kategori === 'PAKET' || li.kategori === 'Additional & Upgrade',
+  )
   const total = Number(order.harga_final) || 0
   const diskon = Number(order.diskon) || 0
   const terbayar = tagihan?.totalTerbayar ?? 0
@@ -229,6 +234,9 @@ export default function SuratOrder({
                       <span className="font-medium">{li.nama_item}</span>
                       <span className="text-neutral-500"> × {li.qty}</span>
                       {p?.jenis && <span className="block text-[10px] text-neutral-500">{p.jenis}</span>}
+                      {li.kategori !== 'PAKET' && (
+                        <span className="block text-[10px] text-neutral-500">Add-on</span>
+                      )}
                     </td>
                     <td className="border border-neutral-300 px-2 py-1.5 text-right whitespace-nowrap tabular-nums">
                       {fmtRp(Number(li.qty) * Number(li.harga_satuan))}

@@ -65,7 +65,7 @@ assert.equal(statusPembayaranClosing([], tgLunas), 'BELUM LUNAS', 'tanpa order =
 assert.equal(statusPembayaranClosing([{ id_pesanan: 1, status: 'BATAL' }], tgLunas), 'BATAL', 'semua order batal = BATAL')
 assert.equal(statusPembayaranClosing([{ id_pesanan: 1, status: 'DIPROSES' }], tgLunas), 'LUNAS', 'semua aktif lunas = LUNAS')
 assert.equal(
-  statusPembayaranClosing([{ id_pesanan: 1, status: 'SELESAI' }, { id_pesanan: 2, status: 'BELUM_DIPROSES' }], tgCampur),
+  statusPembayaranClosing([{ id_pesanan: 1, status: 'SELESAI' }, { id_pesanan: 2, status: 'BELUM DIPROSES' }], tgCampur),
   'BELUM LUNAS',
   'ada aktif belum lunas = BELUM LUNAS',
 )

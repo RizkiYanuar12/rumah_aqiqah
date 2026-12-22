@@ -2,8 +2,10 @@ import 'server-only'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import {
   KONFIG_PO_LAINNYA,
+  hargaPoEfektif,
   labelPoLainnya,
   nomorPoLainnya,
+  tanpaItemPo,
   totalPo,
   type PoItem,
 } from './po-konfigurasi'
@@ -371,6 +373,7 @@ async function tulisPengeluaran(
   vendorNama: string,
   idLokasi: string,
   userId: string,
+  tanggalTransaksi: string | null,
 ): Promise<string | null> {
   const coa_id = await coaUntuk(admin, po.items ?? [])
   if (!coa_id) return `COA ${KONFIG_PO_LAINNYA.coa} tidak ditemukan`
@@ -381,7 +384,7 @@ async function tulisPengeluaran(
       coa_id,
       amount: totalPo(po.items ?? []),
       description: `Pembelian ${po.label ?? 'add-on'} PO ${po.no_po} - ${vendorNama}`,
-      tanggal_pengeluaran: tanggalWib(new Date().toISOString()),
+      tanggal_pengeluaran: tanggalWib(tanggalTransaksi) ?? tanggalWib(new Date().toISOString()),
       created_by: userId,
     },
     { onConflict: 'id_po_lainnya' },
@@ -395,6 +398,7 @@ export async function simpanPoLainnya(
   input: {
     id_vendor: number
     id_baris: string[]
+    harga?: unknown
     keterangan?: unknown
     label?: string
   },
@@ -423,20 +427,6 @@ export async function simpanPoLainnya(
   const rows = (lain ?? []) as PoLainnyaRow[]
   const existing = rows.find((r) => Number(r.id_vendor) === idVendor) ?? null
 
-  const bentrok: string[] = []
-  for (const r of rows) {
-    if (Number(r.id_vendor) === idVendor) continue
-    for (const it of r.items ?? []) {
-      if (it.id_baris && ids.includes(it.id_baris)) bentrok.push(it.item)
-    }
-  }
-  if (bentrok.length) {
-    return {
-      error: `Item sudah masuk PO vendor lain: ${[...new Set(bentrok)].join(', ')}`,
-      code: 409,
-    }
-  }
-
   // Pilihan kosong = lepas semua add-on vendor ini → hapus PO + expense-nya.
   if (!ids.length) {
     if (existing) {
@@ -450,13 +440,43 @@ export async function simpanPoLainnya(
   if (ket.some((k) => typeof k !== 'string' || k.length > 500)) {
     return { error: 'Keterangan tidak valid (maks 500 karakter per baris)', code: 400 }
   }
+  const hargaInput = Array.isArray(input.harga) ? input.harga : []
   const items: PoItem[] = ids.map((id, i) => {
     const k = peta.get(id)!
     const teks = typeof ket[i] === 'string' ? (ket[i] as string).trim() : ''
-    return { ...k, keterangan: teks || null }
+    return { ...k, harga: hargaPoEfektif(Number(k.harga), hargaInput[i]), keterangan: teks || null }
   })
-  if (items.some((it) => Number(it.harga) <= 0)) {
+  if (items.some((it) => !Number.isFinite(Number(it.harga)) || Number(it.harga) <= 0)) {
     return { error: 'Harga beli belum tersedia untuk semua item yang dipilih', code: 400 }
+  }
+
+  // Item yang dipilih bisa berasal dari PO vendor lain: pindahkan (bukan tolak).
+  // PO sumber yang kosong dihapus beserta expense-nya; yang tersisa dihitung ulang.
+  const idsSet = new Set(ids)
+  for (const r of rows) {
+    if (Number(r.id_vendor) === idVendor) continue
+    if (!(r.items ?? []).some((it) => it.id_baris && idsSet.has(it.id_baris))) continue
+    const sisa = tanpaItemPo(r.items ?? [], idsSet)
+    if (!sisa.length) {
+      const { error: eExp } = await admin
+        .from('pengeluaran_operasional_cabang')
+        .delete()
+        .eq('id_po_lainnya', r.id)
+      if (eExp) return { error: eExp.message, code: 500 }
+      const { error: ePo } = await admin.from('po_lainnya').delete().eq('id', r.id)
+      if (ePo) return { error: ePo.message, code: 500 }
+    } else {
+      const { error: ePo } = await admin
+        .from('po_lainnya')
+        .update({ items: sisa, label: labelPoLainnya(sisa) })
+        .eq('id', r.id)
+      if (ePo) return { error: ePo.message, code: 500 }
+      const { error: eExp } = await admin
+        .from('pengeluaran_operasional_cabang')
+        .update({ amount: totalPo(sisa) })
+        .eq('id_po_lainnya', r.id)
+      if (eExp) return { error: eExp.message, code: 500 }
+    }
   }
 
   const tgl = tglAcuan(order)
@@ -488,7 +508,7 @@ export async function simpanPoLainnya(
 
   const row = saved as PoLainnyaRow
   if (row.status === 'PAID' && order.id_lokasi) {
-    const err = await tulisPengeluaran(admin, row, vendorNama, order.id_lokasi, userId)
+    const err = await tulisPengeluaran(admin, row, vendorNama, order.id_lokasi, userId, order.tanggal_transaksi)
     if (err) return { error: err, code: 500 }
   }
 
@@ -517,7 +537,7 @@ export async function ubahStatusPoLainnya(
   if (status === 'PAID') {
     const order = await bacaOrder(admin, orderId)
     if (!order?.id_lokasi) return { error: 'Order tidak punya lokasi', code: 400 }
-    const err = await tulisPengeluaran(admin, po, vendorNama, order.id_lokasi, userId)
+    const err = await tulisPengeluaran(admin, po, vendorNama, order.id_lokasi, userId, order.tanggal_transaksi)
     if (err) return { error: err, code: 500 }
   } else {
     const { error } = await admin

@@ -59,6 +59,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     {
       id_vendor: idVendor,
       id_baris: idBaris,
+      harga: body?.harga,
       keterangan: body?.keterangan,
       label: typeof body?.label === 'string' ? body.label : undefined,
     },

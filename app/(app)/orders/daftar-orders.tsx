@@ -114,7 +114,7 @@ export type OrderRow = {
 }
 
 const PILL_ORDER: Record<string, string> = {
-  BELUM_DIPROSES: 'border-pink-300 bg-pink-50 text-pink-700',
+  'BELUM DIPROSES': 'border-pink-300 bg-pink-50 text-pink-700',
   DIPROSES: 'border-emas/70 bg-emas/15 text-maroon',
   SELESAI:  'border-hijau/70 bg-hijau/15 text-[#050505]',
   BATAL:    'border-red-300 bg-red-50 text-red-700',
@@ -264,8 +264,15 @@ export default function DaftarOrders({
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setPoMenu(null)
     }
+    const tutup = () => setPoMenu(null)
     document.addEventListener('keydown', onKey)
-    return () => document.removeEventListener('keydown', onKey)
+    window.addEventListener('scroll', tutup, true)
+    window.addEventListener('resize', tutup)
+    return () => {
+      document.removeEventListener('keydown', onKey)
+      window.removeEventListener('scroll', tutup, true)
+      window.removeEventListener('resize', tutup)
+    }
   }, [poMenu])
 
   function bisaHapus(o: OrderRow) {
@@ -288,7 +295,7 @@ export default function DaftarOrders({
     const c: Record<string, number> = { total: orders.length, terlambat: 0 }
     for (const s of ORDER_STATUS) c[s] = 0
     for (const o of orders) {
-      c[o.status ?? 'BELUM_DIPROSES'] = (c[o.status ?? 'BELUM_DIPROSES'] ?? 0) + 1
+      c[o.status ?? 'BELUM DIPROSES'] = (c[o.status ?? 'BELUM DIPROSES'] ?? 0) + 1
       if (terlambat(o)) c.terlambat += 1
     }
     return c
@@ -300,7 +307,7 @@ export default function DaftarOrders({
         ? [...orders]
         : filter === 'terlambat'
           ? orders.filter(terlambat)
-          : orders.filter((o) => (o.status ?? 'BELUM_DIPROSES') === filter)
+          : orders.filter((o) => (o.status ?? 'BELUM DIPROSES') === filter)
     const q = cari.trim().toLowerCase()
     if (q) {
       r = r.filter((o) =>
@@ -557,7 +564,7 @@ export default function DaftarOrders({
       {rows.length ? (
         <ul className="space-y-3">
           {rows.map((o) => {
-            const status = o.status ?? 'BELUM_DIPROSES'
+            const status = o.status ?? 'BELUM DIPROSES'
             const kunci = sudahH1(o.jadwal_kirim)
             const rilisGagal = Boolean(o.stok_rilis_error) && !o.stok_dilepas_at
             const isOpen = open === o.id_pesanan
@@ -780,7 +787,13 @@ export default function DaftarOrders({
                                 return
                               }
                               const r = e.currentTarget.getBoundingClientRect()
-                              setPoMenu({ id: o.id_pesanan, top: r.bottom + 4, left: r.left })
+                              // Buka ke atas bila ruang bawah tidak cukup (menu fixed, tidak ikut scroll).
+                              const tinggiMenu = 150
+                              const top =
+                                window.innerHeight - r.bottom >= tinggiMenu
+                                  ? r.bottom + 4
+                                  : Math.max(8, r.top - tinggiMenu)
+                              setPoMenu({ id: o.id_pesanan, top, left: r.left })
                             }}
                             className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-input px-3 text-sm font-medium hover:bg-muted focus-visible:ring-2 focus-visible:ring-emas focus-visible:outline-none"
                           >
@@ -797,7 +810,7 @@ export default function DaftarOrders({
                                 role="menu"
                                 aria-label="Cetak & PO"
                                 style={{ top: poMenu.top, left: poMenu.left }}
-                                className="fixed z-50 w-56 rounded-lg border bg-card p-1 shadow-lg"
+                                className="fixed z-50 max-h-[70vh] w-56 overflow-y-auto rounded-lg border bg-card p-1 shadow-lg"
                               >
                                 {PO_MENU.filter((m) => poItems.includes(m.jenis)).map(({ jenis, label, Icon }) => {
                                   const loading = poMuat === `${jenis}:${o.id_pesanan}`

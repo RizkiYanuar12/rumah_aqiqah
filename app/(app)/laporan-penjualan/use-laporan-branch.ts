@@ -73,13 +73,14 @@ export function useLaporanBranch({
 
   const rows = useMemo(() => {
     return initialRows.filter((r) => {
+      if (statusMap[String(r.id_pesanan)] === 'BATAL') return false
       const tgl = tanggal(r.tanggal_transaksi)
       if (dari && tgl < dari) return false
       if (sampai && tgl > sampai) return false
       if (cabang && r.id_lokasi !== cabang) return false
       return true
     })
-  }, [initialRows, dari, sampai, cabang])
+  }, [initialRows, dari, sampai, cabang, statusMap])
 
   const total = useMemo(() => hitungTotal(rows), [rows])
 

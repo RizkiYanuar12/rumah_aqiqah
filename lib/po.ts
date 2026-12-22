@@ -251,7 +251,12 @@ export async function pratinjauPo(jenis: JenisPo, admin: SupabaseClient, orderId
   }
 
   return {
-    order: { id_pesanan: order.id_pesanan, id_lokasi: order.id_lokasi, nama_customer: namaClosing(order.closing) },
+    order: {
+      id_pesanan: order.id_pesanan,
+      id_lokasi: order.id_lokasi,
+      nama_customer: namaClosing(order.closing),
+      tanggal_transaksi: order.tanggal_transaksi,
+    },
     po: poData,
     preview,
   }
@@ -268,6 +273,7 @@ async function tulisPengeluaran(
   po: { id: string | number; no_po: string; nama_vendor: string; items: PoItem[] },
   idLokasi: string,
   userId: string,
+  tanggalTransaksi: string | null,
 ): Promise<string | null> {
   const cfg = KONFIG_PO[jenis]
   const coa_id = await coaPembelian(admin, jenis)
@@ -279,7 +285,7 @@ async function tulisPengeluaran(
       coa_id,
       amount: totalPo(po.items),
       description: `Pembelian ${cfg.label} PO ${po.no_po} - ${po.nama_vendor}`,
-      tanggal_pengeluaran: tanggalWib(new Date().toISOString()),
+      tanggal_pengeluaran: tanggalWib(tanggalTransaksi) ?? tanggalWib(new Date().toISOString()),
       created_by: userId,
     },
     { onConflict: cfg.kolomExpense },
@@ -344,6 +350,7 @@ export async function simpanPo(
       { id: row.id as string | number, no_po: row.no_po as string, nama_vendor: labelVendor, items },
       p.order.id_lokasi,
       userId,
+      p.order.tanggal_transaksi,
     )
     if (err) return { error: err }
   }
@@ -377,6 +384,7 @@ export async function ubahStatusPo(
       },
       order.id_lokasi,
       userId,
+      order.tanggal_transaksi,
     )
     if (err) return { error: err, code: 500 }
   } else {

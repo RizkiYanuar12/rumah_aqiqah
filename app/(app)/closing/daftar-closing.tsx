@@ -60,7 +60,7 @@ export type Closing = {
 }
 
 const PILL: Record<Closing['status'], string> = {
-  BELUM_DIPROSES: 'border-pink-300 bg-pink-50 text-pink-700',
+  'BELUM DIPROSES': 'border-pink-300 bg-pink-50 text-pink-700',
   DIPROSES: 'border-blue-300 bg-blue-50 text-blue-700',
   SELESAI: 'border-maroon bg-maroon text-white',
   BATAL: 'border-red-800 bg-red-800 text-white',
@@ -145,7 +145,7 @@ export default function DaftarClosing({
   )
 
   const counts = useMemo(() => {
-    const c = { total: aktif.length, BELUM_DIPROSES: 0, DIPROSES: 0, SELESAI: 0, BATAL: 0 }
+    const c = { total: aktif.length, 'BELUM DIPROSES': 0, DIPROSES: 0, SELESAI: 0, BATAL: 0 }
     for (const l of aktif) c[statusClosing(l.orders)] += 1
     c.BATAL = closing.length - aktif.length
     return c
@@ -203,7 +203,7 @@ export default function DaftarClosing({
 
   const tabs = [
     { key: 'semua', label: 'Semua', n: counts.total },
-    { key: 'BELUM_DIPROSES', label: STATUS_LABEL.BELUM_DIPROSES, n: counts.BELUM_DIPROSES },
+    { key: 'BELUM DIPROSES', label: STATUS_LABEL['BELUM DIPROSES'], n: counts['BELUM DIPROSES'] },
     { key: 'DIPROSES', label: 'Diproses', n: counts.DIPROSES },
     { key: 'SELESAI', label: 'Selesai', n: counts.SELESAI },
     { key: 'BATAL', label: 'Batal', n: counts.BATAL },
@@ -230,7 +230,7 @@ export default function DaftarClosing({
           </span>
           <span className="inline-flex items-center gap-1.5 rounded-full border border-brand/15 bg-brand/5 px-3 py-1 font-medium text-brand tabular-nums">
             <UserPlus className="size-3.5" aria-hidden />
-            {counts.BELUM_DIPROSES} belum diproses
+            {counts['BELUM DIPROSES']} belum diproses
           </span>
           <span className="inline-flex items-center gap-1.5 rounded-full border border-emas/30 bg-emas/10 px-3 py-1 font-medium text-maroon tabular-nums">
             <Clock className="size-3.5" aria-hidden />

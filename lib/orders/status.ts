@@ -1,5 +1,5 @@
 export const ORDER_STATUS = [
-  'BELUM_DIPROSES',
+  'BELUM DIPROSES',
   'DIPROSES',
   'SELESAI',
   'BATAL',

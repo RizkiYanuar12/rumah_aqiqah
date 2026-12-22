@@ -21,12 +21,12 @@ export const JENIS_CUSTOMER = [
   'Repeat Order'
 ] as const
 
-export const STATUS = ['BELUM_DIPROSES', 'DIPROSES', 'SELESAI', 'BATAL'] as const
+export const STATUS = ['BELUM DIPROSES', 'DIPROSES', 'SELESAI', 'BATAL'] as const
 
 export type StatusClosing = (typeof STATUS)[number]
 
 export const STATUS_LABEL: Record<StatusClosing, string> = {
-  BELUM_DIPROSES: 'Belum Diproses',
+  'BELUM DIPROSES': 'Belum Diproses',
   DIPROSES: 'Diproses',
   SELESAI: 'Selesai',
   BATAL: 'Batal',
@@ -100,11 +100,11 @@ export function statusClosing(
   orders: { status: string | null }[] | undefined | null,
 ): StatusClosing {
   const list = orders ?? []
-  if (!list.length) return 'BELUM_DIPROSES'
+  if (!list.length) return 'BELUM DIPROSES'
   if (list.every((o) => o.status === 'BATAL')) return 'BATAL'
   if (list.every((o) => o.status === 'SELESAI')) return 'SELESAI'
   if (list.some((o) => ['DIPROSES', 'SELESAI'].includes(o.status ?? ''))) return 'DIPROSES'
-  return 'BELUM_DIPROSES'
+  return 'BELUM DIPROSES'
 }
 
 export type StatusBayarClosing = 'LUNAS' | 'BELUM LUNAS' | 'BATAL'

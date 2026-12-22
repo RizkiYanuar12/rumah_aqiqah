@@ -52,8 +52,9 @@ export default function KonfirmasiHapusOrders({
                 {berbayarIds.length} pesanan sudah dibayar (LUNAS/sebagian).
               </p>
               <p className="mt-1">
-                Pembayaran, pendapatan di laporan penjualan, arus kas, dan HPP ikut terhapus.
-                Notifikasi gateway kehilangan tautan transaksi. Tidak bisa dipulihkan.
+                Pembayaran, pendapatan di laporan penjualan, arus kas, HPP, dan biaya PO ke
+                vendor ikut terhapus. Notifikasi gateway kehilangan tautan transaksi. Tidak bisa
+                dipulihkan.
               </p>
               <label htmlFor="konfirmasi-hapus-bayar" className="mt-2 block font-medium">
                 Ketik HAPUS untuk melanjutkan

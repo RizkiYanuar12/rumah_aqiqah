@@ -35,7 +35,7 @@ export async function createOrderFromDetail(admin: SupabaseClient, input: OrderD
     jarak_kirim_hewan: input.jarak_kirim_hewan ?? null,
     jarak_kirim_dekorasi: input.jarak_kirim_dekorasi ?? null,
     harga_final,
-    status: 'BELUM_DIPROSES',
+    status: 'BELUM DIPROSES',
     created_at: now,
     id_lokasi: input.idLokasi,
   }).select('id_pesanan').single()

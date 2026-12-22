@@ -108,17 +108,17 @@ Status: **belum dijalankan**.
 16. [ SUKSES  ] Add-on baru tanpa order → Hapus → baris master hilang dari DB dan dari filter arsip.
 17. [ SUKSES ] Hapus "Buah" (dipakai order #35/#36/#39) → master hilang dari `additional_upgrade`, tetapi `order_lines` order lama tetap berisi `additional_upgrade_id` yang sama (tidak null), `nama_item='Buah'`, `harga_satuan=4000`.
 18. [ SUKSES ] Buka `/orders/39/ubah` → "Buah" & "Mix Ayam & Telur" tetap tampil; simpan perubahan (metode/diskon/jadwal) sukses, bukan "Add-on tidak valid".
-19. [ ] PO Lainnya order tersebut tidak error (fallback HPP 0 tidak membuat crash).
-20. [ ] `/laporan-penjualan` tetap menghitung baris order lama tanpa error.
+19. [ SUKSES ] PO Lainnya order tersebut tidak error (fallback HPP 0 tidak membuat crash).
+20. [ SUKSES ] `/laporan-penjualan` tetap menghitung baris order lama tanpa error.
 
 ## F. Hapus order berbayar
 
-21. [ ] Order #35/#38 (LUNAS, stok belum dilepas) → checkbox hapus aktif; dialog menampilkan warning khusus + input ketik `HAPUS`; tombol nonaktif sampai diketik.
-22. [ ] Konfirmasi → order & `pembayaran` hilang; order lenyap dari daftar, `/laporan-penjualan`, dan arus kas.
-23. [ ] Batal/tutup dialog → tidak ada perubahan.
-24. [ ] Order belum bayar → alur lama (tanpa ketik `HAPUS`) tetap bisa dihapus.
-25. [ ] Order `SELESAI` → checkbox disabled / API 409.
-26. [ ] Order dengan `stok_dilepas_at` terisi → ditolak 409.
+21. [ SUKSES ] Order #35/#38 (LUNAS, stok belum dilepas) → checkbox hapus aktif; dialog menampilkan warning khusus + input ketik `HAPUS`; tombol nonaktif sampai diketik.
+22. [ SUKSES ] Konfirmasi → order & `pembayaran` hilang; order lenyap dari daftar, `/laporan-penjualan`, dan arus kas.
+23. [ SUKSES ] Batal/tutup dialog → tidak ada perubahan.
+24. [ SUKSES ] Order belum bayar → alur lama (tanpa ketik `HAPUS`) tetap bisa dihapus.
+25. [ SUKSES ] Order `SELESAI` → checkbox disabled / API 409.
+26. [  ] Order dengan `stok_dilepas_at` terisi → ditolak 409.
 27. [ ] Order berbayar dengan VA `PENDING` yang gagal dibatalkan → 409 pesan VA, tidak terhapus.
 28. [ ] Panggil API langsung tanpa `konfirmasi_bayar` untuk order berbayar → 409 `PERLU_KONFIRMASI_LUNAS`, tidak terhapus.
 
@@ -254,17 +254,6 @@ Status: **belum dijalankan**. Migrasi sudah dijalankan: `migrasi_kategori_kompon
 
 13. [ ] PO Lainnya dengan item `Buah` → vendor ber-privilege `SNACK` (`Ayunita Cake`, `Buah`) muncul di dropdown dan bisa dipilih; item ongkir (PENGANTARAN) yang dicentang bersamaan tetap ditandai tidak cocok.
 
-## E. Hapus add-on
-
-14. [ ] Order aktif (`BELUM_DIPROSES`/`DIPROSES`) memakai add-on → Hapus permanen ditolak 409 dengan pesan `Add-on <nama> tidak bisa dihapus karena masih digunakan pada pesanan <customer>`. Arsipkan tetap berhasil. Setelah order `SELESAI`/`BATAL`, hapus permanen berhasil.
-
-## F. Vendor PO mengikuti ceklis
-
-15. [ ] Centang `Buah` saja → dropdown vendor menampilkan vendor `SNACK` (mis. Ayunita Cake), bukan vendor `PENGANTARAN`-only.
-16. [ ] Centang `Buah` + `Ongkir Hewan Aqiqah` bersamaan → dropdown hanya vendor yang punya `SNACK` **dan** `PENGANTARAN` (perlu menyiapkan vendor dengan dua privilege itu); simpan PO berhasil.
-17. [ ] Centang `Ongkir Hewan Aqiqah` saja → dropdown menampilkan vendor `PENGANTARAN`, bukan vendor `SNACK`-only.
-18. [ ] Item yang sudah masuk PO vendor lain tetap terkunci dan tidak ikut menentukan daftar vendor.
-
 ## Verifikasi DB
 
 ```sql
@@ -288,11 +277,75 @@ A1, A2, C9, C10, C11.
 
 # UAT Rename Status Order BELUM_DIPROSES (21 Des 2026)
 
-Status: **belum dijalankan**. Migrasi `migrasi_status_order_belum_diproses.sql` sudah dijalankan (CHECK, default, data orders, dan `status_history`).
+Status: **belum dijalankan**. Migrasi `migrasi_status_order_belum_diproses.sql` sudah dijalankan (CHECK, default, data orders, dan `status_history`). Lanjutan 21 Des: nilai diubah ke `BELUM DIPROSES` (spasi) lewat `migrasi_status_spasi_belum_diproses.sql` (closing, orders, status_history) — **jalankan migrasi itu bersamaan dengan deploy**.
 
-1. [ ] Buat order baru → `orders.status` = `BELUM_DIPROSES` (bukan `PENDING`).
+1. [ ] Buat order baru → `orders.status` = `BELUM DIPROSES` (bukan `PENDING`).
 2. [ ] `/orders`: tab dan badge menampilkan "Belum Diproses"; filter tab menyaring dengan benar.
 3. [ ] Dropdown "Ubah status" menampilkan label "Diproses / Selesai / Batal" dan perubahan tersimpan.
-4. [ ] `status_history` mencatat `BELUM_DIPROSES` pada `from_status`/`to_status`.
+4. [ ] `status_history` mencatat `BELUM DIPROSES` pada `from_status`/`to_status`.
 5. [ ] `/closing` menampilkan "Belum Diproses" untuk order tersebut; `/laporan-penjualan` badge status konsisten.
 6. [ ] Pembayaran/VA tetap memakai `status_payment='PENDING'` (tidak berubah).
+
+---
+
+# UAT Expense PO & Filter BATAL (22 Des 2026)
+
+Status: **belum dijalankan**. Migrasi `migrasi_expense_po_cascade.sql` sudah dijalankan & diverifikasi read-only 22 Des 2026 (orphan 0, total expense 0, kolom FK live hanya `id_po`/`id_po_masak`/`id_po_lainnya`). Cek live: `orders` 0 baris, expense 0 baris, `coa` 14, `lokasi` 10, `orders.jadwal_kirim` ada, `orders.waktu_kirim` tidak ada.
+
+## Prasyarat
+
+- Kode sudah **ter-deploy** (tanpa deploy, tanggal PO tetap hari bayar & filter BATAL belum aktif).
+- Login CSO/BM cabang **BDG-RAYA**; master paket/HPP/harga jual berlaku.
+- Karena tabel transaksi live kosong, UAT membuat order baru.
+
+## A. Tanggal expense PO = tanggal transaksi order
+
+1. [ ] Buat order baru (`/closing/tambah`) dengan tanggal transaksi **20 Des 2026** (bukan hari ini), email customer terisi, cabang BDG-RAYA.
+2. [ ] Di `/orders`, buat PO Hewan/Masak untuk order itu → pilih vendor → set status **PAID**.
+3. [ ] `pengeluaran_operasional_cabang.tanggal_pengeluaran` baris PO = **2026-12-20**, bukan tanggal hari ini.
+4. [ ] `/laporan-penjualan` filter 20 Des–20 Des: Akrual, HPP, dan Pengeluaran Operasional sama-sama > 0; laba bersih tidak minus gara-gara expense.
+
+## B. Hapus order berbayar → PO + expense ikut terhapus
+
+5. [ ] Order dari A belum `SELESAI` dan `stok_dilepas_at` masih NULL.
+6. [ ] Centang order di `/orders` → hapus → dialog memuat **"biaya PO ke vendor ikut terhapus"** dan mewajibkan ketik `HAPUS`.
+7. [ ] Konfirmasi → order hilang; baris `po_hewan`/`po_masak` order itu hilang.
+8. [ ] Baris expense yang berasal dari PO itu ikut hilang (bukti `ON DELETE CASCADE`).
+9. [ ] `/laporan-penjualan` filter 20 Des: Pengeluaran Operasional 0, Akrual 0, Laba Bersih 0.
+
+## C. Expense manual tidak ikut terhapus
+
+10. [ ] Buat pengeluaran manual Rp100.000 tanggal 20 Des di `/keuangan/pengeluaran`.
+11. [ ] `/laporan-penjualan` filter 20 Des: Pengeluaran Operasional = Rp100.000 walau tanpa order.
+12. [ ] Buat lalu hapus order lain yang **tanpa PO** → Rp100.000 tetap ada.
+
+## D. Order BATAL tidak masuk laporan
+
+13. [ ] Buat order baru lalu batalkan (status `BATAL`).
+14. [ ] `/laporan-penjualan` dan `/laporan-penjualan/detail`: order BATAL **tidak tampil** dan tidak menyumbang akrual/HPP/realisasi.
+15. [ ] Kas masuk order BATAL yang pernah lunas tidak dihitung; pastikan refund tercatat (jika tidak, grafik memang kehilangan kas itu — tradeoff yang disepakati).
+
+## Verifikasi DB
+
+```sql
+-- FK expense -> PO harus confdeltype 'c' (cascade)
+select conname, confdeltype
+from pg_constraint
+where conrelid = 'public.pengeluaran_operasional_cabang'::regclass and contype = 'f';
+
+-- orphan harus 0 setelah migrasi
+select count(*) from public.pengeluaran_operasional_cabang
+where id_po is null and id_po_masak is null and id_po_lainnya is null
+  and description like 'Pembelian % PO %';
+
+-- tanggal expense PO vs tanggal transaksi order (contoh PO hewan)
+select e.id_expense, e.tanggal_pengeluaran, o.tanggal_transaksi
+from public.pengeluaran_operasional_cabang e
+join public.po_hewan p on p.id = e.id_po
+join public.orders o on o.id_pesanan = p.id_pesanan
+order by e.id_expense desc limit 5;
+```
+
+## Prioritas bila waktu terbatas
+
+A1–A4, B5–B9 (bukti cascade), D13–D14.

@@ -8,6 +8,7 @@ import {
     tokenNotifikasi,
     verifikasiTokenNotifikasi,
 } from './nicepay'
+import { tXidPembayaran } from './types'
 import type { PembayaranRow, Tagihan, KodeBayar, HasilBayar, HasilCek, HasilVa, NotifikasiVa, VaBank } from './types'
 import { buatReferenceGateway } from './reference'
 
@@ -55,17 +56,36 @@ export async function tutupVaAktif(
     reason = 'Pesanan Lunas',
     opsi: { setelahBayar?: boolean } = {},
 ): Promise<HasilTutupVa> {
-    if (!va.va_number) {
-        await tandaiVaInvalid(admin, va.id_bayar)
-        await tandaiGatewayCancelled(admin, va.id_bayar)
-        return { ok: true, code: 'OK' }
-    }
-
-    const tXid = String(va.raw_payload?.tXid ?? va.gateway_ref?.replace('va:', '') ?? '')
+    let tXid = tXidPembayaran(va)
+    let vaNumber = va.va_number
     if (!tXid) {
-        await tandaiVaInvalid(admin, va.id_bayar)
-        await tandaiGatewayCancelled(admin, va.id_bayar)
-        return { ok: true, code: 'OK' }
+        // Baris pembayaran bisa belum lengkap; transaksi gateway menyimpan tXid.
+        const { data: gw } = await admin
+            .from('payment_gateway_transactions')
+            .select('txid,va_number')
+            .eq('id_bayar', va.id_bayar)
+            .maybeSingle()
+        tXid = String(gw?.txid ?? '')
+        vaNumber = vaNumber ?? (gw?.va_number ?? null)
+    }
+    if (!tXid) {
+        // Tanpa nomor VA dan tXid: tidak ada yang bisa dibatalkan di NICEPAY.
+        if (!vaNumber) {
+            await tandaiVaInvalid(admin, va.id_bayar)
+            await tandaiGatewayCancelled(admin, va.id_bayar)
+            return { ok: true, code: 'OK' }
+        }
+        // Nomor VA ada tetapi tXid hilang: jangan tutup lokal diam-diam, karena
+        // VA-nya bisa masih aktif di NICEPAY.
+        if (opsi.setelahBayar) {
+            await tandaiVaInvalid(admin, va.id_bayar)
+            return { ok: true, code: 'OK', message: 'VA ditutup lokal; tXid tidak tersedia' }
+        }
+        return {
+            ok: false,
+            code: 'GAGAL',
+            message: 'Nomor VA ada tetapi tXid tidak tersimpan; batalkan VA manual di NICEPAY',
+        }
     }
 
     const r = await batalVa({ tXid, amount: va.total_bayar, reason })
@@ -811,7 +831,7 @@ export async function cekStatusVa(
     if (!va) {
         return { ok: false, code: 'VA_TIDAK_ADA', message: 'VA tidak ditemukan untuk pesanan ini', dicatat: false }
     }
-    const tXid = String(va.raw_payload?.tXid ?? va.gateway_ref?.replace('va:', '') ?? '')
+    const tXid = tXidPembayaran(va)
     if (!tXid) {
         return { ok: false, code: 'VA_TIDAK_ADA', message: 'Data VA tidak punya tXid', dicatat: false }
     }

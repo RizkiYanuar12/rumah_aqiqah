@@ -615,8 +615,8 @@ export async function createKomponenHarga(
   return { ok: true, id: baru.id as string }
 }
 
-// Arsipkan komponen katalog; harga dan order historis tetap dipertahankan.
-export async function hapusKomponenHarga(
+// Arsipkan komponen katalog (is_active=false); harga dan order historis tetap ada.
+export async function arsipkanKomponenHarga(
   admin: SupabaseClient,
   id: string,
 ): Promise<{ ok: true } | { ok: false; error: string; status: number }> {
@@ -647,5 +647,55 @@ export async function hapusKomponenHarga(
     .eq('id', komponenId)
     .eq('is_active', true)
   if (error) return fail(error.message, 500)
+  return { ok: true }
+}
+
+// Hapus fisik komponen + harga turunannya. Ditolak bila masih dipakai resep
+// atau order historis (snapshot order_line_components tidak boleh diubah).
+export async function hapusKomponenHarga(
+  admin: SupabaseClient,
+  id: string,
+): Promise<{ ok: true } | { ok: false; error: string; status: number }> {
+  const komponenId = String(id ?? '').trim()
+  if (!komponenId) return fail('ID komponen wajib diisi')
+
+  const { data: komponen, error: errKomponen } = await admin
+    .from('komponen')
+    .select('id')
+    .eq('id', komponenId)
+    .maybeSingle()
+  if (errKomponen) return fail(errKomponen.message, 500)
+  if (!komponen) return fail('Komponen tidak ditemukan', 404)
+
+  const [{ count: dipakaiResep, error: errResep }, { count: dipakaiOrder, error: errOrder }] =
+    await Promise.all([
+      admin
+        .from('paket_hpp_komponen')
+        .select('id', { count: 'exact', head: true })
+        .eq('hpp_components_id', komponenId),
+      admin
+        .from('order_line_components')
+        .select('id', { count: 'exact', head: true })
+        .eq('hpp_components_id', komponenId),
+    ])
+  if (errResep) return fail(errResep.message, 500)
+  if (errOrder) return fail(errOrder.message, 500)
+  if ((dipakaiResep ?? 0) > 0) {
+    return fail('Komponen masih dipakai di resep paket. Hapus dari resep paket dulu.', 409)
+  }
+  if ((dipakaiOrder ?? 0) > 0) {
+    return fail(
+      'Komponen pernah dipakai di order historis sehingga tidak bisa dihapus permanen. Arsipkan saja.',
+      409,
+    )
+  }
+
+  for (const tabel of ['hpp_components_price', 'harga_jual_komponen'] as const) {
+    const { error } = await admin.from(tabel).delete().eq('hpp_components_id', komponenId)
+    if (error) return fail(error.message, 500)
+  }
+  const { data, error } = await admin.from('komponen').delete().eq('id', komponenId).select('id')
+  if (error) return fail(error.message, 500)
+  if (!data?.length) return fail('Komponen tidak ditemukan', 404)
   return { ok: true }
 }

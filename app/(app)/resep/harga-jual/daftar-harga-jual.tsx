@@ -3,16 +3,23 @@
 import { Fragment, useMemo, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import {
+  Archive,
+  Beef,
   Boxes,
+  Camera,
   ChevronDown,
   CircleCheck,
   Download,
+  HeartPulse,
   Layers,
   Pencil,
   Plus,
   Search,
+  Sparkles,
   TriangleAlert,
   Trash2,
+  Utensils,
+  Van,
 } from 'lucide-react'
 import { Card, CardContent } from '@/components/ui/card'
 import { fmtRp } from '@/lib/utils/format'
@@ -26,7 +33,7 @@ import {
   normKategori,
   type GridRow,
 } from './_components/logic'
-import { Badge, Stat, btnGhost, btnMarun, btnTautan, inputCls } from './_components/ui'
+import { Badge, Stat, btnGhost, btnIkon, btnMarun, btnTautan, inputCls } from './_components/ui'
 import FormTambah from './_components/form-tambah'
 import ModalEditUnit from './_components/modal-edit-unit'
 import ModalEditVarian from './_components/modal-edit-varian'
@@ -52,6 +59,39 @@ function badgeKategori(kategori: string, nama: string): { label: string; tone: T
   }
 }
 
+// Presentasi header grup: band tipis + ikon kategori (fallback Boxes).
+const BAND_BY_TONE: Record<Tone, string> = {
+  gray: 'bg-muted/40',
+  pink: 'bg-brand/5',
+  amber: 'bg-emas/10',
+  hijau: 'bg-emerald-50',
+  orange: 'bg-orange-50',
+  blue: 'bg-blue-50',
+  violet: 'bg-violet-50',
+  indigo: 'bg-indigo-50',
+  cyan: 'bg-cyan-50',
+}
+const TEKS_BY_TONE: Record<Tone, string> = {
+  gray: 'text-muted-foreground',
+  pink: 'text-brand',
+  amber: 'text-[#8a6700]',
+  hijau: 'text-emerald-700',
+  orange: 'text-orange-700',
+  blue: 'text-blue-700',
+  violet: 'text-violet-700',
+  indigo: 'text-indigo-700',
+  cyan: 'text-cyan-700',
+}
+const IKON_KATEGORI: Record<string, typeof Boxes> = {
+  HEWAN: Beef,
+  MASAKAN: Utensils,
+  ONGKIR: Van,
+  FOTOGRAFER: Camera,
+  BIDAN: HeartPulse,
+  DEKORASI: Sparkles,
+}
+const ikonKategori = (label: string) => IKON_KATEGORI[label] ?? Boxes
+
 export default function DaftarHargaJual({
   komponen,
   rows,
@@ -73,9 +113,30 @@ export default function DaftarHargaJual({
 }) {
   const router = useRouter()
   const segar = () => router.refresh()
+  const arsipkanKomponen = async (id: string, nama: string) => {
+    const yakin = window.confirm(
+      `Arsipkan komponen "${nama}"? Tidak tampil di katalog, tetapi data tetap tersimpan.`,
+    )
+    if (!yakin) return
+    try {
+      const response = await fetch('/api/hpp/komponen', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id, arsipkan: true }),
+      })
+      const hasil = await response.json().catch(() => null)
+      if (!response.ok) {
+        window.alert(hasil?.error ?? 'Gagal mengarsipkan komponen')
+        return
+      }
+      segar()
+    } catch {
+      window.alert('Gagal mengarsipkan komponen. Periksa koneksi lalu coba lagi.')
+    }
+  }
   const hapusKomponen = async (id: string, nama: string) => {
     const yakin = window.confirm(
-      `Arsipkan komponen "${nama}" dari katalog? Riwayat harga dan order tetap disimpan.`,
+      `Hapus permanen komponen "${nama}" beserta riwayat HPP & harga jualnya? Tidak bisa dipulihkan.`,
     )
     if (!yakin) return
     try {
@@ -223,6 +284,31 @@ export default function DaftarHargaJual({
 
   return (
     <div className="mx-auto w-full max-w-[1600px] space-y-5">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0">
+          <h2 className="text-lg font-semibold text-brand">Harga Jual &amp; HPP</h2>
+          <p className="mt-1 text-sm text-muted-foreground">
+            Total harga jual ditampilkan:{' '}
+            <span className="font-semibold text-maroon tabular-nums">{fmtRp(totalHarga)}</span>
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <button type="button" onClick={ekspor} className={btnGhost}>
+            <Download className="mr-1.5 h-4 w-4" />
+            Unduh Excel
+          </button>
+          <button
+            type="button"
+            onClick={() => tambah('')}
+            title="Tambah baris harga jual komponen"
+            className={btnMarun}
+          >
+            <Plus className="mr-1.5 h-4 w-4" />
+            Tambah Komponen
+          </button>
+        </div>
+      </div>
+
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <Stat label="Total komponen" value={grupSemua.length} sub={`dari ${komponen.length} master aktif`} icon={Boxes} />
         <Stat label="HPP terisi" value={hppTerisi} sub={`${grupSemua.length - hppTerisi} belum diset`} icon={CircleCheck} tone="hijau" />
@@ -245,32 +331,7 @@ export default function DaftarHargaJual({
 
       <Card className="py-0">
         <CardContent className="p-0">
-          <div className="flex flex-wrap items-start justify-between gap-3 px-5 pt-5">
-            <div className="min-w-0">
-              <h2 className="text-lg font-semibold text-brand">Harga Jual &amp; HPP</h2>
-              <p className="mt-1 text-sm text-muted-foreground">
-                Total harga jual ditampilkan:{' '}
-                <span className="font-semibold text-maroon tabular-nums">{fmtRp(totalHarga)}</span>
-              </p>
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <button type="button" onClick={ekspor} className={btnGhost}>
-                <Download className="mr-1.5 h-4 w-4" />
-                Unduh Excel
-              </button>
-              <button
-                type="button"
-                onClick={() => tambah('')}
-                title="Tambah baris harga jual komponen"
-                className={btnMarun}
-              >
-                <Plus className="mr-1.5 h-4 w-4" />
-                Tambah Komponen
-              </button>
-            </div>
-          </div>
-
-          <div className="mt-4 flex flex-wrap items-center gap-2 border-y px-5 py-3">
+          <div className="flex flex-wrap items-center gap-2 border-b px-5 py-3">
             <div className="relative">
               <Search aria-hidden className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
               <input
@@ -319,22 +380,38 @@ export default function DaftarHargaJual({
             <table className="w-full min-w-[1100px] text-left text-sm">
               <thead>
                 <tr className="bg-muted/30 text-[11px] font-semibold tracking-widest text-muted-foreground uppercase">
-                  <th className="px-3 py-3">Detail</th>
                   <th className="px-4 py-3">Komponen &amp; kategori</th>
                   <th className="px-4 py-3">HPP aktif cabang</th>
                   <th className="px-4 py-3">Masa berlaku HPP</th>
                   <th className="px-4 py-3">Varian porsi</th>
-                  <th className="px-4 py-3">Rentang harga jual</th>
+                  <th className="px-4 py-3">Harga jual</th>
                   <th className="px-4 py-3 text-right">Aksi</th>
                 </tr>
               </thead>
               <tbody>
                 {grupKategori.map(([namaKategori, bagian]) => (
                   <Fragment key={`kategori:${namaKategori}`}>
-                    <tr className="border-b bg-muted/40">
-                      <th colSpan={7} className="px-4 py-2 text-left">
-                        <span className="mr-2 text-xs font-semibold tracking-wide text-foreground">{namaKategori}</span>
-                        <Badge tone={bagian.tone}>{bagian.rows.length} komponen</Badge>
+                    <tr className={`border-b ${BAND_BY_TONE[bagian.tone]}`}>
+                      <th colSpan={6} className="px-4 py-2 text-left">
+                        {(() => {
+                          const Ikon = ikonKategori(namaKategori)
+                          return (
+                            <span className="flex items-center gap-2">
+                              <span
+                                aria-hidden
+                                className={`grid h-6 w-6 place-items-center rounded-full bg-white/70 ${TEKS_BY_TONE[bagian.tone]}`}
+                              >
+                                <Ikon className="h-3.5 w-3.5" />
+                              </span>
+                              <span className="text-xs font-bold tracking-wide text-foreground uppercase">
+                                {namaKategori}
+                              </span>
+                              <span className="text-[11px] font-semibold text-muted-foreground">
+                                {bagian.rows.length} Komponen
+                              </span>
+                            </span>
+                          )
+                        })()}
                       </th>
                     </tr>
                     {bagian.rows.map((g) => {
@@ -353,110 +430,136 @@ export default function DaftarHargaJual({
                   return (
                     <Fragment key={g.k.id}>
                       <tr className={`border-b ${terbuka ? 'bg-muted/10' : 'hover:bg-muted/20'}`}>
-                        <td className="px-3 py-3">
-                          <button
-                            type="button"
-                            onClick={() => toggleBuka(g.k.id)}
-                            aria-expanded={terbuka}
-                            aria-label={`${terbuka ? 'Tutup' : 'Buka'} detail ${g.k.nama_komponen}`}
-                            className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-input hover:bg-muted"
-                          >
-                            <ChevronDown className={`h-4 w-4 transition-transform ${terbuka ? 'rotate-180' : ''}`} />
-                          </button>
-                        </td>
                         <td className="px-4 py-3">
-                          <button
-                            type="button"
-                            onClick={() => toggleBuka(g.k.id)}
-                            aria-expanded={terbuka}
-                            className="text-left font-semibold text-maroon hover:underline"
-                          >
-                            {g.k.nama_komponen}
-                          </button>
-                          <div className="mt-1 flex flex-wrap items-center gap-2">
-                            <Badge tone={kategori.tone}>{kategori.label}</Badge>
-                            {tanpa && <Badge tone="amber">Belum ada harga</Badge>}
+                          <div className="flex items-start gap-3">
+                            <button
+                              type="button"
+                              onClick={() => toggleBuka(g.k.id)}
+                              aria-expanded={terbuka}
+                              aria-label={`${terbuka ? 'Tutup' : 'Buka'} detail ${g.k.nama_komponen}`}
+                              className="mt-0.5 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-input hover:bg-muted"
+                            >
+                              <ChevronDown className={`h-4 w-4 transition-transform ${terbuka ? 'rotate-180' : ''}`} />
+                            </button>
+                            <div className="min-w-0">
+                              <button
+                                type="button"
+                                onClick={() => toggleBuka(g.k.id)}
+                                aria-expanded={terbuka}
+                                className="text-left font-semibold text-maroon hover:underline"
+                              >
+                                {g.k.nama_komponen}
+                              </button>
+                              <div className="mt-1 flex flex-wrap items-center gap-2">
+                                <Badge tone={kategori.tone}>{kategori.label}</Badge>
+                                {tanpa && <Badge tone="amber">Belum ada harga</Badge>}
+                              </div>
+                            </div>
                           </div>
                         </td>
                         <td className="px-4 py-3">
-                          {unit ? (
-                            <>
-                              <p className="font-semibold tabular-nums">{g.hpp ? fmtRp(g.hpp.hpp_satuan) : <span className="italic text-muted-foreground">belum diset</span>}</p>
-                              <p className="mt-1 text-xs text-muted-foreground">
-                                Harga Jual: {g.hpp?.harga_jual != null ? fmtRp(g.hpp.harga_jual) : '—'}
-                              </p>
-                              {!g.hppAktif && g.hppBerikut && (
-                                <p className="mt-1 text-xs font-medium text-amber-700">
-                                  Belum berlaku (mulai {g.hppBerikut.berlaku_mulai})
-                                </p>
-                              )}
-                            </>
-                          ) : (
-                            <>
-                              <p className="text-xs text-muted-foreground">
-                                HPP (Modal): {hppMin != null && hppMax != null ? `${fmtRp(hppMin)} – ${fmtRp(hppMax)}` : '—'}
-                              </p>
-                              <p className="mt-1 text-xs text-muted-foreground">
-                                Harga Jual: {min != null && max != null ? `${fmtRp(min)} – ${fmtRp(max)}` : '—'}
-                              </p>
-                            </>
+                          <p className="font-semibold tabular-nums">
+                            {unit
+                              ? g.hpp
+                                ? fmtRp(g.hpp.hpp_satuan)
+                                : <span className="italic text-muted-foreground">belum diset</span>
+                              : hppMin != null && hppMax != null
+                                ? hppMin === hppMax
+                                  ? fmtRp(hppMin)
+                                  : `${fmtRp(hppMin)} – ${fmtRp(hppMax)}`
+                                : <span className="italic text-muted-foreground">belum diset</span>}
+                          </p>
+                          <p className="mt-0.5 text-[11px] text-muted-foreground">Modal / HPP</p>
+                          {unit && !g.hppAktif && g.hppBerikut && (
+                            <p className="mt-1 text-xs font-medium text-amber-700">
+                              Belum berlaku (mulai {g.hppBerikut.berlaku_mulai})
+                            </p>
                           )}
                         </td>
                         <td className="px-4 py-3 text-sm text-muted-foreground">
                           {g.hpp?.berlaku_mulai ? (
                             <>
-                              Berlaku d. {g.hpp.berlaku_mulai}
-                              {g.hpp.berlaku_sampai ? ` s.d. ${g.hpp.berlaku_sampai}` : ' (permanen)'}
+                              <span>Berlaku d. {g.hpp.berlaku_mulai}</span>
+                              <span className="mt-0.5 flex items-center gap-1.5 text-xs">
+                                <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                                {g.hpp.berlaku_sampai ? `s.d. ${g.hpp.berlaku_sampai}` : '(permanen)'}
+                              </span>
                             </>
                           ) : (
                             '—'
                           )}
                         </td>
                         <td className="px-4 py-3">
-                          {unit ? (
-                            <Badge tone={g.hppAktif ? 'hijau' : g.hppBerikut ? 'amber' : 'gray'}>
-                              {g.hppAktif ? 'Tarif flat / unit' : g.hppBerikut ? 'Belum berlaku' : 'Belum diset'}
-                            </Badge>
-                          ) : g.baris.length ? (
-                            <Badge tone="hijau">
-                              {[
-                                ...new Set(g.baris.map((r) => String(r.jenis ?? '').trim()).filter(Boolean)),
-                              ].join('/')} {g.baris.length} Tipe · {g.baris[0].tipe} - {g.baris[g.baris.length - 1].tipe}
-                            </Badge>
-                          ) : (
-                            <Badge tone="amber">0 Varian (Porsi Diset)</Badge>
-                          )}
+                          <span
+                            className={`inline-flex rounded-full border px-3 py-0.5 text-[11px] font-semibold uppercase tracking-wide ${
+                              unit
+                                ? g.hppAktif
+                                  ? 'border-emerald-300 text-emerald-700'
+                                  : g.hppBerikut
+                                    ? 'border-amber-300 text-amber-700'
+                                    : 'border-input text-muted-foreground'
+                                : g.baris.length
+                                  ? 'border-emerald-300 text-emerald-700'
+                                  : 'border-amber-300 text-amber-700'
+                            }`}
+                          >
+                            {unit
+                              ? g.hppAktif
+                                ? 'Tarif flat / unit'
+                                : g.hppBerikut
+                                  ? 'Belum berlaku'
+                                  : 'Belum diset'
+                              : g.baris.length
+                                ? `${[
+                                    ...new Set(g.baris.map((r) => String(r.jenis ?? '').trim()).filter(Boolean)),
+                                  ].join('/')} ${g.baris.length} Tipe · ${g.baris[0].tipe} - ${g.baris[g.baris.length - 1].tipe}`
+                                : '0 Varian (Porsi Diset)'}
+                          </span>
                         </td>
                         <td className="px-4 py-3 tabular-nums">
-                          {unit
-                            ? g.hpp?.harga_jual != null
-                              ? fmtRp(g.hpp.harga_jual)
-                              : <span className="text-muted-foreground">Belum diset</span>
-                            : min != null && max != null
-                              ? `${fmtRp(min)} - ${fmtRp(max)}`
-                              : <span className="text-muted-foreground">Belum ditentukan</span>}
+                          <p className="font-semibold">
+                            {unit
+                              ? g.hpp?.harga_jual != null
+                                ? fmtRp(g.hpp.harga_jual)
+                                : <span className="italic text-muted-foreground">Belum diset</span>
+                              : min != null && max != null
+                                ? min === max
+                                  ? fmtRp(min)
+                                  : `${fmtRp(min)} - ${fmtRp(max)}`
+                                : <span className="italic text-muted-foreground">Belum ditentukan</span>}
+                          </p>
+                          <p className="mt-0.5 text-[11px] text-muted-foreground">Harga Jual</p>
                         </td>
                         <td className="px-4 py-3 text-right">
-                          <div className="flex justify-end gap-2">
+                          <div className="flex items-center justify-end gap-2">
                             <button
                               type="button"
                               onClick={() =>
                                 unit ? setEditHppId(g.k.id) : setEditVarianId(g.k.id)
                               }
-                              className={`${btnGhost} cursor-pointer transition-colors hover:border-brand hover:bg-brand/10 hover:text-brand focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand`}
+                              className={`${btnMarun} h-8 px-3 text-xs`}
                               aria-label={`Ubah HPP dan harga ${g.k.nama_komponen}`}
                             >
                               <Pencil className="mr-1.5 h-3.5 w-3.5" />
-                              Ubah HPP & Harga
+                              Ubah Harga
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void arsipkanKomponen(g.k.id, g.k.nama_komponen)}
+                              title="Arsipkan: tidak tampil di katalog, data tetap tersimpan"
+                              className={`${btnIkon} text-muted-foreground hover:border-amber-300 hover:bg-amber-50 hover:text-amber-700`}
+                              aria-label={`Arsipkan ${g.k.nama_komponen}`}
+                            >
+                              <Archive className="h-4 w-4" />
                             </button>
                             <button
                               type="button"
                               onClick={() => void hapusKomponen(g.k.id, g.k.nama_komponen)}
-                              className={`${btnGhost} cursor-pointer transition-colors hover:border-red-300 hover:bg-red-50 hover:text-red-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-400`}
+                              title="Hapus permanen: ditolak bila komponen dipakai resep atau order"
+                              className={`${btnIkon} text-muted-foreground hover:border-red-300 hover:bg-red-50 hover:text-red-700`}
                               aria-label={`Hapus ${g.k.nama_komponen}`}
                             >
-                              <Trash2 className="mr-1.5 h-3.5 w-3.5" />
-                              Hapus
+                              <Trash2 className="h-4 w-4" />
                             </button>
                           </div>
                         </td>
@@ -464,7 +567,7 @@ export default function DaftarHargaJual({
 
                       {terbuka && (
                         <tr className="border-b bg-muted/10">
-                          <td colSpan={7}>
+                          <td colSpan={6}>
                             <RincianHarga
                               komponen={g.k}
                               hpp={g.hpp}

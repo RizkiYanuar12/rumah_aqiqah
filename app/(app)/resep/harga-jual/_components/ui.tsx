@@ -6,6 +6,8 @@ export const btnMarun =
   'inline-flex h-9 items-center rounded-lg bg-brand px-3 text-[15px] font-semibold text-white hover:opacity-90 disabled:opacity-50'
 export const btnGhost =
   'inline-flex h-9 items-center rounded-lg border border-input px-3 text-[15px] hover:bg-muted disabled:opacity-50'
+export const btnIkon =
+  'inline-flex h-8 w-8 items-center justify-center rounded-lg border border-input hover:bg-muted disabled:opacity-50'
 export const btnTautan = 'text-sm font-medium text-brand hover:underline disabled:opacity-50'
 
 type BadgeTone = 'gray' | 'pink' | 'amber' | 'hijau' | 'orange' | 'blue' | 'violet' | 'indigo' | 'cyan'

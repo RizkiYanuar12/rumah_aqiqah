@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server'
 import { bolehSemuaLokasi, lokasiDari, requireApiRole } from '@/lib/auth/auth'
 import { createAdminClient } from '@/lib/supabase/admin'
-import { createKomponenHarga, hapusKomponenHarga } from '@/lib/hpp'
+import { arsipkanKomponenHarga, createKomponenHarga, hapusKomponenHarga } from '@/lib/hpp'
 
 const ROLES = ['cso', 'branch_manager']
 
@@ -36,6 +36,19 @@ export async function POST(req: Request) {
   return NextResponse.json({ ok: true, id: r.id })
 }
 
+// PATCH /api/hpp/komponen { id, arsipkan: true } -> arsipkan (is_active=false)
+export async function PATCH(req: Request) {
+  const auth = await requireApiRole(ROLES)
+  if ('error' in auth) return NextResponse.json({ error: auth.error }, { status: auth.status })
+
+  const body = await req.json().catch(() => null)
+  if (body?.arsipkan !== true) return NextResponse.json({ error: 'Aksi tidak valid' }, { status: 400 })
+  const r = await arsipkanKomponenHarga(createAdminClient(), String(body?.id ?? ''))
+  if (!r.ok) return NextResponse.json({ error: r.error }, { status: r.status })
+  return NextResponse.json({ ok: true })
+}
+
+// DELETE /api/hpp/komponen { id } -> hapus permanen (fisik) komponen + harga turunannya.
 export async function DELETE(req: Request) {
   const auth = await requireApiRole(ROLES)
   if ('error' in auth) return NextResponse.json({ error: auth.error }, { status: auth.status })

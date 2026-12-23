@@ -104,6 +104,10 @@ export function kategoriBisnisKomponen(kategori: string | null | undefined, nama
   return normKategori(kategori)
 }
 
+// Satuan qty untuk tampilan: ongkir ditagih per km, item lain per unit.
+export const satuanQty = (nama: string | null | undefined): 'km' | '×' =>
+  kategoriBisnisKomponen(null, nama) === 'ONGKIR' ? 'km' : '×'
+
 // Jenis kambing yang sah untuk lookup harga HEWAN. Nilai paket seperti 'baby boy'
 // adalah label anak, bukan jenis kambing, jadi tidak boleh dipakai sebagai jenis.
 export const adalahJenisKambing = (s: string | null | undefined): boolean =>
@@ -156,30 +160,6 @@ export function jenisPoTersedia(lines: BarisPoSumber[], adaJadwalKirim = false):
     hasil.push('lainnya')
   }
   return hasil
-}
-
-// Vendor cocok untuk satu item: privilege item wajib dimiliki; add-on umum
-// (tanpa privilege) boleh ditangani vendor yang punya minimal satu privilege non-khusus.
-export function vendorCocokPrivilege(
-  privileges: readonly string[],
-  privilegeItem: string | null | undefined,
-  khusus: ReadonlySet<string>,
-): boolean {
-  if (privilegeItem) return privileges.includes(privilegeItem)
-  return privileges.some((p) => !khusus.has(p))
-}
-
-// Vendor cocok untuk sekumpulan item yang dipilih: harus mencakup semua privilege
-// yang dibutuhkan, dan untuk add-on umum minimal punya satu privilege non-khusus.
-export function vendorCocokItems(
-  privileges: readonly string[],
-  dibutuhkan: ReadonlySet<string>,
-  adaUmum: boolean,
-  khusus: ReadonlySet<string>,
-): boolean {
-  if (![...dibutuhkan].every((p) => privileges.includes(p))) return false
-  if (adaUmum && !privileges.some((p) => !khusus.has(p))) return false
-  return true
 }
 
 // Baris lookup kategori komponen (tabel public.kategori_komponen).

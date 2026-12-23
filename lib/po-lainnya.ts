@@ -10,11 +10,11 @@ import {
   type PoItem,
 } from './po-konfigurasi'
 import {
+  adalahOngkirHewan,
   kategoriBisnisKomponen,
   NAMA_ADDON_PO_MASAK,
   pilihHargaHppKomponen,
   tanggalAcuan,
-  vendorCocokPrivilege,
   type HppPriceRow,
 } from './hpp-types'
 import { tanggalWib, type PoData, type PoRow } from './po'
@@ -42,23 +42,6 @@ type PoLainnyaRow = {
   label: string | null
   items: PoItem[]
   created_at: string
-}
-
-async function privilegeKhusus(admin: SupabaseClient): Promise<Set<string>> {
-  const { data } = await admin
-    .from('vendor_privilege')
-    .select('kode')
-    .eq('is_khusus', true)
-    .eq('is_active', true)
-  return new Set((data ?? []).map((r) => String(r.kode)))
-}
-
-function vendorCocokItem(
-  privileges: Set<string>,
-  privilegeItem: string | null | undefined,
-  khusus: Set<string>,
-): boolean {
-  return vendorCocokPrivilege([...privileges], privilegeItem, khusus)
 }
 
 const namaClosing = (c: unknown): string | null =>
@@ -229,6 +212,8 @@ async function kandidatKomponenVendor(
     (r) => kategoriBisnisKomponen(String(r.kategori_komponen ?? ''), String(r.nama_komponen ?? '')) === 'DEKORASI',
   )
   const relevan = pengantaran.filter((m) => {
+    // Ongkir hewan hanya biaya ke customer, bukan pengeluaran PO.
+    if (adalahOngkirHewan(m.nama_komponen)) return false
     return !m.nama_komponen.toLowerCase().includes('dekorasi') || adaDekorasi
   })
   const idPengantaran = relevan.map((m) => m.id)
@@ -296,22 +281,17 @@ export async function pratinjauPoLainnya(admin: SupabaseClient, orderId: number,
   const order = await bacaOrder(admin, orderId)
   if (!order) return null
 
-  const [kandidat, { data: poData }, { data: lokasi }, labels, khusus] = await Promise.all([
+  const [kandidat, { data: poData }, { data: lokasi }, labels] = await Promise.all([
     kandidatPo(admin, orderId, order),
     admin.from('po_lainnya').select('*').eq('id_pesanan', orderId),
     order.id_lokasi
       ? admin.from('lokasi').select('nama').eq('id_lokasi', order.id_lokasi).maybeSingle()
       : Promise.resolve({ data: null }),
     petaVendor(admin),
-    privilegeKhusus(admin),
   ])
 
   const semua = (poData ?? []) as PoLainnyaRow[]
   const vendorRow = idVendor ? (semua.find((r) => Number(r.id_vendor) === idVendor) ?? null) : null
-  const { data: vendorTerpilih } = idVendor
-    ? await admin.from('vendor').select('privileges').eq('id', idVendor).maybeSingle()
-    : { data: null }
-  const vendorPrivileges = new Set((vendorTerpilih?.privileges as string[] | null) ?? [])
 
   const pemilik = new Map<string, number>()
   for (const r of semua) {
@@ -323,13 +303,11 @@ export async function pratinjauPoLainnya(admin: SupabaseClient, orderId: number,
   const items: PoItem[] = kandidat.map((k) => {
     const owner = pemilik.get(k.id_baris)
     const simpan = tersimpan.get(k.id_baris)
-    const tidakCocokVendor = !!idVendor && !vendorCocokItem(vendorPrivileges, k.po_privilege, khusus)
     return {
       ...k,
       keterangan: simpan?.keterangan ?? k.keterangan,
-      dipilih: vendorRow ? !!simpan : !owner && !tidakCocokVendor,
+      dipilih: vendorRow ? !!simpan : !owner,
       terkunci_vendor: owner ? (labels.get(owner) ?? 'vendor lain') : null,
-      tidak_cocok_vendor: tidakCocokVendor,
     }
   })
 
@@ -409,19 +387,14 @@ export async function simpanPoLainnya(
 
   const idVendor = Number(input.id_vendor)
   if (!Number.isInteger(idVendor) || idVendor <= 0) return { error: 'Vendor wajib dipilih', code: 400 }
-  const { data: vendor } = await admin.from('vendor').select('nama,privileges').eq('id', idVendor).maybeSingle()
+  const { data: vendor } = await admin.from('vendor').select('nama').eq('id', idVendor).maybeSingle()
   if (!vendor) return { error: 'Vendor tidak ditemukan', code: 400 }
   const vendorNama = String((vendor as { nama?: string | null }).nama ?? '')
-  const vendorPrivileges = new Set((vendor as { privileges?: string[] | null }).privileges ?? [])
 
   const kandidat = await kandidatPo(admin, orderId, order)
   const peta = new Map(kandidat.map((k) => [k.id_baris, k]))
   const ids = [...new Set(input.id_baris ?? [])]
   if (ids.some((id) => !peta.has(id))) return { error: 'Item tidak valid untuk order ini', code: 400 }
-  const khusus = await privilegeKhusus(admin)
-  if (ids.some((id) => !vendorCocokItem(vendorPrivileges, peta.get(id)?.po_privilege, khusus))) {
-    return { error: 'Vendor tidak memiliki privilege yang dibutuhkan komponen', code: 400 }
-  }
 
   const { data: lain } = await admin.from('po_lainnya').select('*').eq('id_pesanan', orderId)
   const rows = (lain ?? []) as PoLainnyaRow[]
@@ -535,6 +508,14 @@ export async function ubahStatusPoLainnya(
   const vendorNama = String((vendor as { nama?: string | null } | null)?.nama ?? '')
 
   if (status === 'PAID') {
+    // Ongkir hewan bukan pengeluaran PO: tolak item lama agar tidak tercatat di expense.
+    if ((po.items ?? []).some((it) => adalahOngkirHewan(it.item))) {
+      return {
+        error:
+          'PO Lainnya memuat Ongkir Hewan Aqiqah yang tidak lagi valid. Buka PO dan simpan ulang untuk membersihkannya.',
+        code: 409,
+      }
+    }
     const order = await bacaOrder(admin, orderId)
     if (!order?.id_lokasi) return { error: 'Order tidak punya lokasi', code: 400 }
     const err = await tulisPengeluaran(admin, po, vendorNama, order.id_lokasi, userId, order.tanggal_transaksi)

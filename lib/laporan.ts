@@ -147,6 +147,16 @@ const tanggalWib = (iso: string) =>
     day: '2-digit',
   }).format(new Date(iso))
 
+// Baris diakui di laporan penjualan hanya bila pembayaran LUNAS dan tanggal
+// kirim (WIB) sudah tiba/tidak mundur dari hari ini.
+export function barisPenjualanMasuk(
+  row: Pick<BranchDetailRow, 'status_bayar' | 'tanggal_kirim'>,
+  hariIni: string,
+): boolean {
+  if (row.status_bayar !== 'LUNAS' || !row.tanggal_kirim) return false
+  return tanggalWib(row.tanggal_kirim) <= hariIni
+}
+
 // Total per order (hindari double count baris komponen) + HPP akumulasi.
 export function hitungTotal(list: BranchDetailRow[]) {
   const perOrder = new Map<number, { total: number; bayar: number; sisa: number }>()

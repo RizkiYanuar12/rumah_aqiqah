@@ -1,6 +1,7 @@
 import { redirect } from 'next/navigation'
 import { requireRole } from '@/lib/auth/auth'
-import { gabungBarisAddonLama } from '@/lib/laporan'
+import { barisPenjualanMasuk, gabungBarisAddonLama } from '@/lib/laporan'
+import { tanggalWib } from '@/lib/utils/format'
 import { createAdminClient } from '@/lib/supabase/admin'
 import LaporanBranch, {
   type BranchDetailRow,
@@ -22,7 +23,9 @@ export default async function BranchOperationPage() {
     .from('pengeluaran_operasional_cabang')
     .select('id_lokasi,coa_id,tanggal_pengeluaran,amount')
   const lokasiQ = admin.from('lokasi').select('id_lokasi,nama')
-  const orderQ = admin.from('orders').select('id_pesanan,status,tanggal_transaksi,id_lokasi')
+  const orderQ = admin
+    .from('orders')
+    .select('id_pesanan,status,tanggal_transaksi,id_lokasi,jadwal_kirim')
   if (scopeLokasi) {
     detailQ.eq('id_lokasi', scopeLokasi)
     expenseQ.eq('id_lokasi', scopeLokasi)
@@ -38,6 +41,7 @@ export default async function BranchOperationPage() {
     { data: paketLines },
     { data: coa },
     { data: kasMasuk },
+    { data: statusBayar },
   ] = await Promise.all([
     detailQ.order('tanggal_transaksi', { ascending: false }),
     expenseQ,
@@ -52,6 +56,7 @@ export default async function BranchOperationPage() {
     admin
       .from('pembayaran')
       .select('order_id,paid_at,created_at,total_bayar,jenis_transaksi,status_payment'),
+    admin.from('v_status_pembayaran_order').select('id_pesanan,status_bayar'),
   ])
 
   const users = new Map(
@@ -86,9 +91,17 @@ export default async function BranchOperationPage() {
         status: string
         tanggal_transaksi: string | null
         id_lokasi: string | null
+        jadwal_kirim: string | null
       }[]
     ).map((o) => [o.id_pesanan, o]),
   )
+
+  const statusBayarMap = Object.fromEntries(
+    ((statusBayar ?? []) as { id_pesanan: number; status_bayar: string | null }[]).map((o) => [
+      o.id_pesanan,
+      o.status_bayar,
+    ]),
+  ) as Record<string, string | null>
 
   const lokasiOrder = Object.fromEntries(
     ((orderStatus ?? []) as { id_pesanan: number; id_lokasi: string | null }[]).map((o) => [
@@ -113,6 +126,14 @@ export default async function BranchOperationPage() {
   ).flatMap((l) => {
     const o = orderInfo.get(l.order_id)
     if (!o?.id_lokasi || o.status === 'BATAL') return []
+    if (
+      !barisPenjualanMasuk(
+        { status_bayar: statusBayarMap[o.id_pesanan] ?? null, tanggal_kirim: o.jadwal_kirim },
+        tanggalWib(),
+      )
+    ) {
+      return []
+    }
     return [
       {
         nama_item: l.nama_item ?? '',

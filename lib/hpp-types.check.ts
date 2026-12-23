@@ -1,7 +1,7 @@
 // Jalankan: node lib/hpp-types.check.ts (Node 24 menjalankan TS langsung; specifier .ts wajib).
 import assert from 'node:assert/strict'
 // @ts-expect-error -- Node 24 butuh specifier .ts, tsc hanya mengizinkan lewat flag.
-import { adalahJenisKambing, adalahOngkirHewan, hargaOngkirHewan, hitungHargaJualKomponen, jarakKenaOngkir, jenisHewanTampilan, jenisKambingEfektif, kmKelebihanDekorasi, pilihAksiHpp, pilihHargaHppKomponen, pilihHppBerikut, tanggalSebelum, vendorCocokItems, vendorCocokPrivilege } from './hpp-types.ts'
+import { adalahJenisKambing, adalahOngkirHewan, hargaOngkirHewan, hitungHargaJualKomponen, jarakKenaOngkir, jenisHewanTampilan, jenisKambingEfektif, kmKelebihanDekorasi, pilihAksiHpp, pilihHargaHppKomponen, pilihHppBerikut, satuanQty, tanggalSebelum } from './hpp-types.ts'
 
 const grid = [
   { hpp_components_id: 'box', tipe: 'A', porsi: 40, harga_jual: 660000, berlaku_mulai: null, berlaku_sampai: null },
@@ -116,19 +116,9 @@ assert.equal(jenisHewanTampilan('baby boy', hppRows, 'hew'), 'Betina')
 assert.equal(jenisHewanTampilan(null, [{ ...hppRows[0], hpp_components_id: 'x', jenis: 'Jantan' }], 'x'), 'Jantan')
 assert.equal(jenisHewanTampilan(null, [], 'x'), 'Betina')
 
-// Vendor PO: privilege item wajib; add-on umum boleh vendor multi-privilege asal ada non-khusus.
-const khusus = new Set(['HEWAN', 'PENGANTARAN'])
-assert.equal(vendorCocokPrivilege(['PENGANTARAN'], 'PENGANTARAN', khusus), true)
-assert.equal(vendorCocokPrivilege(['SNACK'], 'PENGANTARAN', khusus), false)
-assert.equal(vendorCocokPrivilege(['SNACK'], null, khusus), true)
-assert.equal(vendorCocokPrivilege(['SNACK', 'PENGANTARAN'], null, khusus), true)
-assert.equal(vendorCocokPrivilege(['HEWAN'], null, khusus), false)
-
-const butuh = new Set(['PENGANTARAN'])
-assert.equal(vendorCocokItems(['SNACK', 'PENGANTARAN'], butuh, true, khusus), true)
-assert.equal(vendorCocokItems(['PENGANTARAN'], butuh, true, khusus), false)
-assert.equal(vendorCocokItems(['SNACK'], butuh, true, khusus), false)
-assert.equal(vendorCocokItems(['SNACK'], new Set(), true, khusus), true)
-assert.equal(vendorCocokItems(['HEWAN'], new Set(), true, khusus), false)
+// Satuan qty: ongkir per km, item lain per unit.
+assert.equal(satuanQty('Ongkir Dekorasi'), 'km')
+assert.equal(satuanQty('Ongkir Hewan Aqiqah'), 'km')
+assert.equal(satuanQty('Buah'), '×')
 
 console.log('hpp-types self-check ok')

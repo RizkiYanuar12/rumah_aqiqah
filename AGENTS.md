@@ -430,6 +430,7 @@ Business rules:
 - Delivery and decoration must be classified according to their business rules.
 - Preserve historical financial transactions.
 - Ensure that totals remain consistent with their underlying transaction details.
+- Pendapatan di laporan penjualan (`/laporan-penjualan`, `/laporan-penjualan/detail`, tab Paket) hanya diakui untuk order non-BATAL yang `status_bayar = 'LUNAS'` dan tanggal kirim (WIB) sudah tiba (≤ hari ini), lewat `barisPenjualanMasuk` di `lib/laporan.ts`. Kartu "Pendapatan" tidak lagi memakai istilah akrual. Arus kas dan tagihan/penagihan tetap memakai data pembayaran apa adanya.
 
 Before modifying financial reporting, inspect:
 

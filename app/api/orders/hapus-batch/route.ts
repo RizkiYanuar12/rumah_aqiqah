@@ -70,14 +70,41 @@ export async function POST(req: Request) {
     )
   }
 
-  const { data: vaRows, error: eVa } = await admin
+  const { data: bayarRows, error: eVa } = await admin
     .from('pembayaran')
     .select(PEMBAYARAN_SELECT)
     .in('order_id', ids)
-    .eq('status_payment', 'PENDING')
   if (eVa) return NextResponse.json({ error: eVa.message }, { status: 500 })
 
-  for (const va of (vaRows ?? []) as unknown as PembayaranRow[]) {
+  const { data: gatewayPending, error: eGw } = await admin
+    .from('payment_gateway_transactions')
+    .select('id_bayar')
+    .in('order_id', ids)
+    .eq('status', 'PENDING')
+  if (eGw) return NextResponse.json({ error: eGw.message }, { status: 500 })
+
+  // VA bisa masih aktif walau baris pembayaran sudah INVALID (mis. cancel
+  // gagal setelah bayar manual), jadi transaksi gateway PENDING ikut dicek.
+  const gatewayIds = new Set(
+    ((gatewayPending ?? []) as { id_bayar: string | null }[])
+      .map((g) => String(g.id_bayar ?? ''))
+      .filter(Boolean),
+  )
+  const bayarById = new Map(
+    ((bayarRows ?? []) as unknown as PembayaranRow[]).map((va) => [String(va.id_bayar), va]),
+  )
+  const takTerpetakan = [...gatewayIds].filter((id) => !bayarById.has(id))
+  if (takTerpetakan.length) {
+    return NextResponse.json(
+      { error: 'Ada transaksi VA aktif tanpa data pembayaran; batalkan VA manual di NICEPAY' },
+      { status: 409 },
+    )
+  }
+
+  const perluTutup = [...bayarById.values()].filter(
+    (va) => va.status_payment === 'PENDING' || gatewayIds.has(String(va.id_bayar)),
+  )
+  for (const va of perluTutup) {
     const tutup = await tutupVaAktif(admin, va, 'Hapus pesanan')
     if (!tutup.ok) {
       return NextResponse.json(

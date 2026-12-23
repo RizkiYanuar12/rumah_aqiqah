@@ -1,7 +1,7 @@
 // Jalankan: node lib/laporan.check.ts (Node 24 menjalankan TS langsung; specifier .ts wajib).
 import assert from 'node:assert/strict'
 // @ts-expect-error -- Node 24 butuh specifier .ts, tsc hanya mengizinkan lewat flag.
-import { daftarTagihanBelumDibayar, hitungArusKas, hitungTagihanBelumDibayar, marginPersen } from './laporan.ts'
+import { barisPenjualanMasuk, daftarTagihanBelumDibayar, hitungArusKas, hitungTagihanBelumDibayar, marginPersen } from './laporan.ts'
 
 const lokasiOrder = { 1: 'PUSAT', 2: 'BDG-RAYA', 3: 'PUSAT' }
 
@@ -117,6 +117,15 @@ assert.deepEqual(
     [2, 'Menunggu pembayaran', 50000],
   ],
 )
+
+// Laporan penjualan: wajib LUNAS dan tanggal kirim (WIB) sudah tiba.
+const masuk = (status_bayar: string | null, tanggal_kirim: string | null, hariIni = '2026-11-19') =>
+  barisPenjualanMasuk({ status_bayar, tanggal_kirim }, hariIni)
+assert.equal(masuk('LUNAS', '2026-11-18T17:00:00Z'), true) // 19 Nov 00:00 WIB = hari ini
+assert.equal(masuk('LUNAS', '2026-11-19T17:00:00Z'), false) // besok WIB
+assert.equal(masuk('LUNAS', null), false)
+assert.equal(masuk('ON_PROGRESS', '2026-11-01T00:00:00Z'), false)
+assert.equal(masuk('BELUM_BAYAR', '2026-11-01T00:00:00Z'), false)
 
 assert.equal(marginPersen(250, 1000), '25%')
 assert.equal(marginPersen(333, 1000), '33,3%')

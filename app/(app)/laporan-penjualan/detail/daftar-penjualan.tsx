@@ -2,9 +2,10 @@
 
 import { useMemo, useState } from 'react'
 import { Card, CardContent, CardHeader } from '@/components/ui/card'
-import { fmtDate, fmtNum, fmtRp } from '@/lib/utils/format'
+import { fmtDate, fmtNum, fmtRp, tanggalWib } from '@/lib/utils/format'
 import {
   STATUS_STYLE,
+  barisPenjualanMasuk,
   csvCell,
   hppSatuanLaporan,
   num,
@@ -58,19 +59,27 @@ export default function DaftarPenjualan({
 
   const namaLokasi = useMemo(() => new Map(lokasi.map((l) => [l.id_lokasi, l.nama])), [lokasi])
 
+  // Sama dengan laporan: non-BATAL, LUNAS, dan tanggal kirim sudah tiba.
+  const barisLaporan = useMemo(() => {
+    const hariIni = tanggalWib()
+    return initialRows.filter(
+      (r) =>
+        statusMap[String(r.id_pesanan)] !== 'BATAL' && barisPenjualanMasuk(r, hariIni),
+    )
+  }, [initialRows, statusMap])
+
   const produkOpts = useMemo(
     () =>
-      [...new Set(initialRows.map((r) => r.nama_produk).filter((v): v is string => Boolean(v)))].sort(
+      [...new Set(barisLaporan.map((r) => r.nama_produk).filter((v): v is string => Boolean(v)))].sort(
         (a, b) => a.localeCompare(b, 'id'),
       ),
-    [initialRows],
+    [barisLaporan],
   )
 
   const terurut = useMemo(() => {
     const q = cari.trim().toLowerCase()
-    return initialRows
+    return barisLaporan
       .filter((r) => {
-        if (statusMap[String(r.id_pesanan)] === 'BATAL') return false
         if (cabang && r.id_lokasi !== cabang) return false
         if (produk && r.nama_produk !== produk) return false
         if (!q) return true
@@ -85,7 +94,7 @@ export default function DaftarPenjualan({
         if (order) return order
         return String(a.nama_produk ?? '').localeCompare(String(b.nama_produk ?? ''))
       })
-  }, [initialRows, cabang, produk, cari, statusMap])
+  }, [barisLaporan, cabang, produk, cari])
 
   const totalHal = Math.max(1, Math.ceil(terurut.length / perHalaman))
   const halAktif = Math.min(hal, totalHal)

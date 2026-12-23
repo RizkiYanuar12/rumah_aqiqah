@@ -4,6 +4,7 @@ import { useMemo, useState } from 'react'
 import { fmtRp, tanggalWib } from '@/lib/utils/format'
 import {
   STATUS_KAS_MASUK,
+  barisPenjualanMasuk,
   daftarBucket,
   daftarTagihanBelumDibayar,
   hitungArusKas,
@@ -71,16 +72,32 @@ export function useLaporanBranch({
   const [hal, setHal] = useState(1)
   const [tab, setTab] = useState<LaporanTab>('ringkasan')
 
-  const rows = useMemo(() => {
-    return initialRows.filter((r) => {
-      if (statusMap[String(r.id_pesanan)] === 'BATAL') return false
+  // Baris laporan: non-BATAL, pembayaran LUNAS, dan tanggal kirim sudah tiba.
+  const barisLaporan = useMemo(() => {
+    const hariIni = tanggalWib()
+    return initialRows.filter(
+      (r) =>
+        statusMap[String(r.id_pesanan)] !== 'BATAL' && barisPenjualanMasuk(r, hariIni),
+    )
+  }, [initialRows, statusMap])
+
+  // rows = laporan (lunas + terkirim); rowsTagihan = semua non-BATAL untuk
+  // tab Penagihan, yang memang menampilkan order belum lunas.
+  const { rows, rowsTagihan } = useMemo(() => {
+    const setLaporan = new Set(barisLaporan)
+    const laporan: BranchDetailRow[] = []
+    const penagihan: BranchDetailRow[] = []
+    for (const r of initialRows) {
+      if (statusMap[String(r.id_pesanan)] === 'BATAL') continue
       const tgl = tanggal(r.tanggal_transaksi)
-      if (dari && tgl < dari) return false
-      if (sampai && tgl > sampai) return false
-      if (cabang && r.id_lokasi !== cabang) return false
-      return true
-    })
-  }, [initialRows, dari, sampai, cabang, statusMap])
+      if (dari && tgl < dari) continue
+      if (sampai && tgl > sampai) continue
+      if (cabang && r.id_lokasi !== cabang) continue
+      penagihan.push(r)
+      if (setLaporan.has(r)) laporan.push(r)
+    }
+    return { rows: laporan, rowsTagihan: penagihan }
+  }, [initialRows, statusMap, barisLaporan, dari, sampai, cabang])
 
   const total = useMemo(() => hitungTotal(rows), [rows])
 
@@ -230,12 +247,12 @@ export function useLaporanBranch({
   const totalLalu = useMemo(() => {
     if (!periodeLalu) return null
     return hitungTotal(
-      initialRows.filter((r) => {
+      barisLaporan.filter((r) => {
         const tgl = tanggal(r.tanggal_transaksi)
         return tgl >= periodeLalu.dari && tgl <= periodeLalu.sampai && (!cabang || r.id_lokasi === cabang)
       }),
     )
-  }, [initialRows, periodeLalu, cabang])
+  }, [barisLaporan, periodeLalu, cabang])
 
   const pengeluaranLalu = useMemo(() => {
     if (!periodeLalu) return null
@@ -251,7 +268,7 @@ export function useLaporanBranch({
     const map = new Map<string, number>()
     if (!periodeLalu) return map
     const grup = new Map<string, BranchDetailRow[]>()
-    for (const r of initialRows) {
+    for (const r of barisLaporan) {
       const tgl = tanggal(r.tanggal_transaksi)
       if (tgl < periodeLalu.dari || tgl > periodeLalu.sampai) continue
       if (cabang && r.id_lokasi !== cabang) continue
@@ -262,7 +279,7 @@ export function useLaporanBranch({
     }
     for (const [k, list] of grup) map.set(k, hitungTotal(list).akrual)
     return map
-  }, [initialRows, periodeLalu, cabang])
+  }, [barisLaporan, periodeLalu, cabang])
 
   const catatan = (sekarang: number, lalu: number | null) => {
     if (lalu == null) return { teks: 'Isi tanggal untuk membandingkan', naik: null as boolean | null }
@@ -277,7 +294,7 @@ export function useLaporanBranch({
   }
 
   const kartu: { label: string; nilai: number; icon: LucideIcon; catatan: { teks: string; naik: boolean | null } }[] = [
-    { label: 'Pendapatan Akrual', nilai: total.akrual, icon: TrendingUp, catatan: catatan(total.akrual, totalLalu?.akrual ?? null) },
+    { label: 'Pendapatan', nilai: total.akrual, icon: TrendingUp, catatan: catatan(total.akrual, totalLalu?.akrual ?? null) },
     { label: 'Realisasi Pembayaran', nilai: total.realisasi, icon: Wallet, catatan: { teks: `Piutang ${fmtRp(total.piutang)}`, naik: null } },
     { label: 'Total HPP', nilai: total.hpp, icon: PieChart, catatan: catatan(total.hpp, totalLalu?.hpp ?? null) },
     { label: 'Pengeluaran Operasional', nilai: totalPengeluaran, icon: Receipt, catatan: { teks: 'Periode terfilter', naik: null } },
@@ -304,13 +321,13 @@ export function useLaporanBranch({
   )
 
   const tagihan = useMemo(
-    () => hitungTagihanBelumDibayar(rows, statusMap, tanggalWib()),
-    [rows, statusMap],
+    () => hitungTagihanBelumDibayar(rowsTagihan, statusMap, tanggalWib()),
+    [rowsTagihan, statusMap],
   )
 
   const tagihanOrders = useMemo(
-    () => daftarTagihanBelumDibayar(rows, statusMap, tanggalWib()),
-    [rows, statusMap],
+    () => daftarTagihanBelumDibayar(rowsTagihan, statusMap, tanggalWib()),
+    [rowsTagihan, statusMap],
   )
 
   const pelunasan = useMemo(() => {

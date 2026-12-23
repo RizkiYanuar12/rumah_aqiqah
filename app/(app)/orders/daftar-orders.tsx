@@ -1,13 +1,12 @@
 'use client'
 
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { Card, CardContent } from '@/components/ui/card'
 import {
   AlertTriangle,
-  ArrowUpDown,
   CalendarDays,
   Check,
   ChefHat,
@@ -29,11 +28,11 @@ import {
   X,
 } from 'lucide-react'
 import { ORDER_STATUS } from '@/lib/orders/status'
-import { tenggatLabel, hariWIB, sudahH1, waMeLink, ekorOrder, ekorOrderLine, STATUS_LABEL, type StatusClosing } from '@/lib/closing'
+import { tenggatLabel, hariWIB, sudahH1, waMeLink, ekorOrderLine, STATUS_LABEL, type StatusClosing } from '@/lib/closing'
 import { fmtDate, fmtNum, fmtRp } from '@/lib/utils/format'
 import type { PembayaranRow, Tagihan } from '@/lib/payments/types'
 import type { JenisPoTampil, PoData } from '@/lib/po'
-import { jenisPoTersedia } from '@/lib/hpp-types'
+import { jenisPoTersedia, satuanQty } from '@/lib/hpp-types'
 import { Button } from '@/components/ui/button'
 import {
   Sheet,
@@ -161,8 +160,6 @@ const PO_MENU: { jenis: JenisPoTampil; label: string; Icon: typeof Truck }[] = [
 const paketOf = (li: OrderLine) =>
   Array.isArray(li.paket) ? (li.paket[0] ?? null) : (li.paket ?? null)
 
-const ekorOf = ekorOrder
-
 // Ekor per baris (untuk rincian expand).
 const ekorBaris = ekorOrderLine
 
@@ -187,6 +184,67 @@ function SectionHeading({ children }: { children: ReactNode }) {
   )
 }
 
+// Pill filter tanggal: kalender dibuka lewat showPicker() saat pill diklik,
+// karena input date transparan tidak membuka picker di semua browser.
+function FilterTanggal({
+  label,
+  value,
+  onChange,
+}: {
+  label: string
+  value: string
+  onChange: (v: string) => void
+}) {
+  const inputRef = useRef<HTMLInputElement>(null)
+
+  function bukaKalender() {
+    const el = inputRef.current
+    if (!el) return
+    try {
+      if (typeof el.showPicker === 'function') el.showPicker()
+      else el.focus()
+    } catch {
+      el.focus()
+    }
+  }
+
+  return (
+    <div className="inline-flex min-h-11 items-center gap-1.5 rounded-full border border-input bg-card px-3 text-sm shadow-sm hover:bg-muted/40 focus-within:ring-2 focus-within:ring-emas">
+      <button
+        type="button"
+        onClick={bukaKalender}
+        aria-label={`Pilih ${label}`}
+        className="inline-flex min-w-0 items-center gap-1.5 rounded-full focus-visible:outline-none"
+      >
+        <CalendarDays className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+        <span className="text-muted-foreground">{label}:</span>
+        <span className="font-medium whitespace-nowrap">
+          {value ? fmtDate(value) : 'Semua tanggal'}
+        </span>
+      </button>
+      <input
+        ref={inputRef}
+        type="date"
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        aria-label={`Filter ${label}`}
+        tabIndex={-1}
+        className="sr-only"
+      />
+      {value && (
+        <button
+          type="button"
+          onClick={() => onChange('')}
+          aria-label={`Hapus filter ${label}`}
+          className="-mr-1 rounded-full p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-emas focus-visible:outline-none"
+        >
+          <X className="size-3.5" aria-hidden />
+        </button>
+      )}
+    </div>
+  )
+}
+
   const TERMINAL = ['BATAL']
 
   // Selesai/batal = tidak aktif (tanpa badge deadline, tanpa pill tenggat).
@@ -199,6 +257,21 @@ const terlambat = (o: Pick<OrderRow, 'status' | 'jadwal_kirim'>) => {
   if (!o.jadwal_kirim || TERMINAL.includes(o.status ?? '')) return false
   // Bandingkan hari WIB (server & browser wajib sama).
   return hariWIB(o.jadwal_kirim) < hariWIB(new Date())
+}
+
+const tanggalPenyembelihan = (o: Pick<OrderRow, 'waktu_penyembelihan'>) =>
+  (o.waktu_penyembelihan ?? '').slice(0, 10)
+
+const tanggalKirim = (o: Pick<OrderRow, 'jadwal_kirim'>) =>
+  o.jadwal_kirim ? hariWIB(o.jadwal_kirim) : ''
+
+const bayarOrder = (
+  o: Pick<OrderRow, 'id_pesanan'>,
+  tagihan: Record<string, Tagihan>,
+): 'LUNAS' | 'ON_PROGRESS' | 'BELUM_BAYAR' => {
+  const tag = tagihan[o.id_pesanan]
+  if (tag?.statusBayar === 'LUNAS' || (tag != null && tag.sisaBayar <= 0)) return 'LUNAS'
+  return tag?.statusBayar === 'ON_PROGRESS' ? 'ON_PROGRESS' : 'BELUM_BAYAR'
 }
 
 export default function DaftarOrders({
@@ -250,7 +323,9 @@ export default function DaftarOrders({
   const [poMenu, setPoMenu] = useState<{ id: number; top: number; left: number } | null>(null)
   const [filter, setFilter] = useState('semua')
   const [cari, setCari] = useState('')
-  const [sort, setSort] = useState<'kirim' | 'baru'>('baru')
+  const [tglPenyembelihan, setTglPenyembelihan] = useState('')
+  const [tglKirim, setTglKirim] = useState('')
+  const [statusBayar, setStatusBayar] = useState<'semua' | 'lunas' | 'belum'>('semua')
   const [openStatus, setOpenStatus] = useState<number | null>(null)
   const [saving, setSaving] = useState<number | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -308,6 +383,12 @@ export default function DaftarOrders({
         : filter === 'terlambat'
           ? orders.filter(terlambat)
           : orders.filter((o) => (o.status ?? 'BELUM DIPROSES') === filter)
+    if (tglPenyembelihan) r = r.filter((o) => tanggalPenyembelihan(o) === tglPenyembelihan)
+    if (tglKirim) r = r.filter((o) => tanggalKirim(o) === tglKirim)
+    if (statusBayar !== 'semua') {
+      const mauLunas = statusBayar === 'lunas'
+      r = r.filter((o) => (bayarOrder(o, tagihan) === 'LUNAS') === mauLunas)
+    }
     const q = cari.trim().toLowerCase()
     if (q) {
       r = r.filter((o) =>
@@ -318,13 +399,26 @@ export default function DaftarOrders({
         ].some((v) => v.toLowerCase().includes(q)),
       )
     }
-    r.sort((a, b) =>
-      sort === 'kirim'
-        ? +new Date(a.jadwal_kirim ?? a.created_at) - +new Date(b.jadwal_kirim ?? b.created_at)
-        : +new Date(b.created_at) - +new Date(a.created_at),
-    )
+    r.sort((a, b) => +new Date(b.created_at) - +new Date(a.created_at))
     return r
-  }, [orders, filter, cari, sort])
+  }, [orders, filter, cari, tglPenyembelihan, tglKirim, statusBayar, tagihan])
+
+  const adaFilter =
+    filter !== 'semua' ||
+    cari.trim() !== '' ||
+    tglPenyembelihan !== '' ||
+    tglKirim !== '' ||
+    statusBayar !== 'semua'
+
+  function hapusFilter() {
+    setFilter('semua')
+    setCari('')
+    setTglPenyembelihan('')
+    setTglKirim('')
+    setStatusBayar('semua')
+    setOpen(null)
+    setPilih(new Set())
+  }
 
   const bisaDihapusTampil = canDelete ? rows.filter(bisaHapus).map((o) => o.id_pesanan) : []
   const berbayarIds = hapusIds.filter(
@@ -437,23 +531,24 @@ export default function DaftarOrders({
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex min-h-11 items-center gap-2 rounded-full border border-input bg-card px-3 text-sm shadow-sm">
-            <ArrowUpDown className="size-4 text-muted-foreground" aria-hidden />
-            <span className="text-muted-foreground">Urutkan:</span>
-            <select
-              id="urut"
-              value={sort}
-              onChange={(e) => {
-                setSort(e.target.value as 'kirim' | 'baru')
-                setOpen(null)
-                setPilih(new Set())
-              }}
-              className="bg-transparent pr-1 text-sm font-medium focus-visible:ring-2 focus-visible:ring-emas focus-visible:outline-none"
-            >
-              <option value="baru">Terbaru</option>
-              <option value="kirim">Kirim terdekat</option>
-            </select>
-          </div>
+          <FilterTanggal
+            label="Tanggal Penyembelihan"
+            value={tglPenyembelihan}
+            onChange={(v) => {
+              setTglPenyembelihan(v)
+              setOpen(null)
+              setPilih(new Set())
+            }}
+          />
+          <FilterTanggal
+            label="Tanggal Kirim"
+            value={tglKirim}
+            onChange={(v) => {
+              setTglKirim(v)
+              setOpen(null)
+              setPilih(new Set())
+            }}
+          />
         </div>
       </div>
 
@@ -536,6 +631,23 @@ export default function DaftarOrders({
             })}
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            <label className="inline-flex min-h-11 items-center gap-2 rounded-full border border-input bg-card px-3 text-sm">
+              <span className="text-muted-foreground">Status Bayar:</span>
+              <select
+                value={statusBayar}
+                onChange={(e) => {
+                  setStatusBayar(e.target.value as 'semua' | 'lunas' | 'belum')
+                  setOpen(null)
+                  setPilih(new Set())
+                }}
+                aria-label="Filter status bayar"
+                className="bg-transparent pr-1 text-sm font-medium focus-visible:ring-2 focus-visible:ring-emas focus-visible:outline-none"
+              >
+                <option value="semua">Semua</option>
+                <option value="lunas">Lunas</option>
+                <option value="belum">Belum Lunas</option>
+              </select>
+            </label>
             <div className="relative">
               <Search className="pointer-events-none absolute inset-y-0 left-3 size-4 text-muted-foreground" aria-hidden />
               <input
@@ -555,8 +667,7 @@ export default function DaftarOrders({
         </div>
         {rows.length > 0 && (
           <p className="mt-2 text-xs text-muted-foreground">
-            Menampilkan {rows.length} dari {orders.length} pesanan ·{' '}
-            {sort === 'kirim' ? 'kirim terdekat dulu' : 'terbaru dulu'}
+            Menampilkan {rows.length} dari {orders.length} pesanan · terbaru dulu
           </p>
         )}
       </div>
@@ -581,18 +692,12 @@ export default function DaftarOrders({
             const opsi = ORDER_STATUS.filter((s) => s !== status)
             const lines = o.order_lines ?? []
             const poItems = jenisPoTersedia(lines, Boolean(o.jadwal_kirim))
-            const utama = lines.find((li) => li.kategori === 'PAKET')
             const nAddon = lines.filter((li) => li.kategori !== 'PAKET').length
-            const ekor = ekorOf(lines)
             const tg = tenggatLabel(o.jadwal_kirim)
             const final = NONAKTIF.includes(status)
             const tag = tagihan[o.id_pesanan]
-            const lunas = tag?.statusBayar === 'LUNAS' || (tag != null && tag.sisaBayar <= 0)
-            const bayar = lunas
-              ? 'LUNAS'
-              : tag?.statusBayar === 'ON_PROGRESS'
-                ? 'ON_PROGRESS'
-                : 'BELUM_BAYAR'
+            const bayar = bayarOrder(o, tagihan)
+            const lunas = bayar === 'LUNAS'
             const sisa = tag ? tag.sisaBayar : Number(o.harga_final) || 0
             const terbayar = tag?.totalTerbayar ?? 0
             const subPaket = lines
@@ -637,7 +742,6 @@ export default function DaftarOrders({
   return (
               <li key={o.id_pesanan}>
                 <Card className="relative overflow-hidden rounded-2xl py-0 shadow-sm">
-                  <span aria-hidden className="absolute inset-y-0 left-0 w-1 bg-brand" />
                   <CardContent className="p-4 sm:p-5">
                     <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
                       <div className="min-w-0 flex-1 basis-64">
@@ -657,18 +761,18 @@ export default function DaftarOrders({
                               className="size-5 shrink-0 cursor-pointer accent-red-500 disabled:cursor-not-allowed disabled:opacity-40"
                             />
                           )}
-                          <span className="text-lg font-semibold break-all text-maroon">
+                          <span className="text-lg font-semibold break-all text-foreground">
                             {o.closing?.nama_customer ?? '-'}
                           </span>
-                          <span className={`inline-block rounded border px-2 py-0.5 text-xs font-bold tracking-widest uppercase ${PILL_ORDER[status] ?? ''}`}>
-                            {status}
+                          <span className={`inline-block rounded border px-2 py-0.5 text-xs font-semibold ${PILL_ORDER[status] ?? ''}`}>
+                            {labelStatus(status)}
                           </span>
-                          <span className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 text-xs font-bold tracking-widest uppercase ${PILL_BAYAR[bayar]}`}>
+                          <span className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 text-xs font-semibold ${PILL_BAYAR[bayar]}`}>
                             {lunas && <Check className="size-3" aria-hidden />}
                             {LABEL_BAYAR[bayar]}
                           </span>
                           {!final && (
-                            <span className={`inline-block rounded border px-2 py-0.5 text-xs font-bold tracking-widest uppercase ${PILL_TENGGAT[tg.tone]}`}>
+                            <span className={`inline-block rounded border px-2 py-0.5 text-xs font-semibold ${PILL_TENGGAT[tg.tone]}`}>
                               {tg.text}
                             </span>
                           )}
@@ -710,17 +814,17 @@ export default function DaftarOrders({
                         </dd>
                       </div>
                       <div className="min-w-0">
+                        <dt className="text-[11px] tracking-wide text-muted-foreground uppercase">Penyembelihan</dt>
+                        <dd className="flex items-center gap-1.5 text-sm tabular-nums">
+                          <Clock3 className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+                          {o.waktu_penyembelihan ? fmtDate(o.waktu_penyembelihan) : '-'}
+                        </dd>
+                      </div>
+                      <div className="min-w-0">
                         <dt className="text-[11px] tracking-wide text-muted-foreground uppercase">Kirim</dt>
                         <dd className="flex items-center gap-1.5 text-sm tabular-nums">
                           <CalendarDays className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
                           {fmtDate(o.jadwal_kirim)}
-                        </dd>
-                      </div>
-                      <div className="min-w-0">
-                        <dt className="text-[11px] tracking-wide text-muted-foreground uppercase">Tiba</dt>
-                        <dd className="flex items-center gap-1.5 text-sm tabular-nums">
-                          <Clock3 className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
-                          {o.waktu_tiba ? fmtDate(o.waktu_tiba) : '-'}
                         </dd>
                       </div>
                       <div className="min-w-0">
@@ -738,30 +842,6 @@ export default function DaftarOrders({
                         </dd>
                       </div>
                     </dl>
-
-                    <div className="mt-3 flex flex-wrap items-center gap-2">
-                      <span className="text-sm font-semibold text-maroon">
-                        {utama?.nama_item ?? 'Tanpa paket utama'}
-                      </span>
-                      {utama?.paket?.anak && (
-                        <span className="inline-flex rounded border border-emas/70 bg-emas/15 px-2 py-0.5 text-xs font-medium text-maroon">
-                          {utama.paket.anak}
-                        </span>
-                      )}
-                      {ekor > 0 && (
-                        <span className="inline-flex rounded border border-hijau/70 bg-hijau/15 px-2 py-0.5 text-xs font-medium text-emerald-800">
-                          {ekor} ekor{utama?.paket?.jenis ? ` ${utama.paket.jenis}` : ''}
-                        </span>
-                      )}
-                      {(utama?.order_olahan ?? []).map((ol, i) => (
-                        <span
-                          key={`${ol.nama_olahan}-${i}`}
-                          className="inline-flex rounded border border-input bg-background px-2 py-0.5 text-xs text-muted-foreground"
-                        >
-                          {ol.nama_olahan} ({OLAHAN_LABEL[ol.kategori] ?? ol.kategori})
-                        </span>
-                      ))}
-                    </div>
 
                     <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-dashed pt-3">
                       <div className="flex flex-wrap gap-2">
@@ -1189,8 +1269,8 @@ export default function DaftarOrders({
                                       <div className="min-w-0">
                                         <p className="text-sm font-semibold break-words">{li.nama_item}</p>
                                         <p className="mt-0.5 text-xs text-muted-foreground">
-                                          {li.kategori === 'PAKET' ? 'Paket' : 'Add-on'} · {fmtNum(li.qty)} ×{' '}
-                                          {fmtRp(li.harga_satuan)}
+                                          {li.kategori === 'PAKET' ? 'Paket' : 'Add-on'} · {fmtNum(li.qty)}{' '}
+                                          {satuanQty(li.nama_item)} {fmtRp(li.harga_satuan)}
                                         </p>
                                         {fmtPaket(li) && (
                                           <p className="mt-1 text-xs text-muted-foreground">
@@ -1380,8 +1460,26 @@ export default function DaftarOrders({
       ) : (
         <Card>
           <CardContent className="px-4 py-10 text-center">
-            <p className="text-lg font-medium">Belum ada pesanan{filter === 'semua' ? '' : filter === 'terlambat' ? ' yang terlambat' : ` berstatus ${labelStatus(filter)}`}</p>
-            <p className="mt-1 text-sm text-muted-foreground">Pesanan dibuat dari menu Closing.</p>
+            {adaFilter ? (
+              <>
+                <p className="text-lg font-medium">Tidak ada pesanan yang cocok dengan filter</p>
+                <p className="mt-1 text-sm text-muted-foreground">
+                  Ubah atau hapus filter untuk melihat pesanan lain.
+                </p>
+                <button
+                  type="button"
+                  onClick={hapusFilter}
+                  className="mt-3 inline-flex min-h-11 items-center rounded-full border border-input bg-background px-4 text-sm font-medium hover:bg-muted focus-visible:ring-2 focus-visible:ring-emas focus-visible:outline-none"
+                >
+                  Hapus semua filter
+                </button>
+              </>
+            ) : (
+              <>
+                <p className="text-lg font-medium">Belum ada pesanan</p>
+                <p className="mt-1 text-sm text-muted-foreground">Pesanan dibuat dari menu Closing.</p>
+              </>
+            )}
           </CardContent>
         </Card>
       )}

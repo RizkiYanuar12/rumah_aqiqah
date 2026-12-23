@@ -148,7 +148,7 @@ export default function TabRingkasan({
               <CardHeader className="px-4 pt-4">
                 <h2 className="text-lg font-semibold text-brand">Laba Rugi</h2>
                 <p className="text-xs text-muted-foreground">
-                  Pemasukan akrual, biaya HPP + operasional, dan laba bersih per periode.
+                  Pemasukan, biaya HPP + operasional, dan laba bersih per periode.
                 </p>
               </CardHeader>
               <CardContent className="px-4 pb-4">

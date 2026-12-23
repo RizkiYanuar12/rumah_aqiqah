@@ -38,6 +38,15 @@ export type PembayaranRow = {
     created_at: string
 }
 
+// tXid NICEPAY dari baris pembayaran. raw_payload bisa berisi tXid kosong,
+// jadi fallback ke gateway_ref ('va:<tXid>') harus tetap jalan.
+export function tXidPembayaran(va: Pick<PembayaranRow, 'raw_payload' | 'gateway_ref'>): string {
+    const raw = va.raw_payload?.tXid
+    if (typeof raw === 'string' && raw) return raw
+    const ref = va.gateway_ref ?? ''
+    return ref.startsWith('va:') ? ref.slice(3) : ''
+}
+
 export type Tagihan = {
     hargaFinal: number
     totalTerbayar: number

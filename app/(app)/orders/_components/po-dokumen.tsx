@@ -2,10 +2,10 @@
 
 import { useEffect, useMemo, useState } from 'react'
 import Image from 'next/image'
-import { Download, X } from 'lucide-react'
+import { ChevronDown, Download, X } from 'lucide-react'
 import { fmtRp } from '@/lib/utils/format'
 import type { JenisPoTampil, PoData, PoItem } from '@/lib/po'
-import { vendorCocokItems } from '@/lib/hpp-types'
+import { satuanQty } from '@/lib/hpp-types'
 
 const LABEL: Record<JenisPoTampil, string> = {
   hewan: 'Hewan',
@@ -45,7 +45,6 @@ export default function PoDokumen({
   const [vendorOptions, setVendorOptions] = useState<
     { id: number; nama: string; privileges?: string[] }[]
   >([])
-  const [khusus, setKhusus] = useState<string[]>([])
   const [noPo, setNoPo] = useState(data.no_po)
   const [tglEksekusi, setTglEksekusi] = useState(data.tgl_eksekusi)
   const [items, setItems] = useState<PoItem[]>(data.items)
@@ -60,46 +59,22 @@ export default function PoDokumen({
   const [label, setLabel] = useState(data.label ?? '')
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [vendorBuka, setVendorBuka] = useState(false)
 
   const tabelItems = lainnya ? items.filter((it) => it.id_baris && pilih[it.id_baris]) : items
   const hargaKosong = tabelItems.some((it) => Number(it.harga) <= 0)
 
-  const khususSet = useMemo(() => new Set(khusus), [khusus])
-  const dibutuhkan = useMemo(
-    () =>
-      new Set(
-        items
-          .filter((it) => it.id_baris && pilih[it.id_baris])
-          .map((it) => it.po_privilege)
-          .filter((p): p is string => Boolean(p)),
-      ),
-    [items, pilih],
-  )
-  const adaUmum = useMemo(
-    () => items.some((it) => it.id_baris && pilih[it.id_baris] && !it.po_privilege),
-    [items, pilih],
-  )
-  const vendorOptionsTampil = useMemo(
-    () =>
-      vendorOptions.filter((o) =>
-        vendorCocokItems(o.privileges ?? [], dibutuhkan, adaUmum, khususSet),
-      ),
-    [vendorOptions, dibutuhkan, adaUmum, khususSet],
-  )
-  const vendorCocokTerpilih = vendorOptionsTampil.some((o) => o.id === Number(vendor))
-
   const bisaSimpan = lainnya
-    ? !!Number(vendor) && vendorCocokTerpilih && !saving && !hargaKosong && (tabelItems.length > 0 || !!noPo)
+    ? !!Number(vendor) && !saving && !hargaKosong && (tabelItems.length > 0 || !!noPo)
     : !!Number(vendor) && !saving && !hargaKosong && items.length > 0
 
   useEffect(() => {
     let aktif = true
     fetch(`/api/vendor?jenis=${jenis}${lainnya && orderId != null ? `&orderId=${orderId}` : ''}`)
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error('Gagal memuat vendor'))))
-      .then((j: { items?: { id: number; nama: string; privileges?: string[] }[]; khusus?: string[] }) => {
+      .then((j: { items?: { id: number; nama: string; privileges?: string[] }[] }) => {
         if (!aktif) return
         setVendorOptions(j.items ?? [])
-        setKhusus(j.khusus ?? [])
       })
       .catch(() => {
         if (aktif) setError('Gagal memuat daftar vendor')
@@ -134,6 +109,15 @@ export default function PoDokumen({
     }
   }, [lainnya, orderId, vendor])
 
+  useEffect(() => {
+    if (!vendorBuka) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setVendorBuka(false)
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [vendorBuka])
+
   // Judul dokumen PO harus update
   useEffect(() => {
     const judulAwal = document.title
@@ -146,8 +130,24 @@ export default function PoDokumen({
   }, [jenis, lainnya, label, data.items, noPo])
 
   const total = tabelItems.reduce((s, it) => s + Number(it.harga) * Number(it.qty), 0)
-  const vendorNama =
-    vendorOptions.find((o) => o.id === Number(vendor))?.nama || data.nama_vendor_label || '-'
+  const vendorTerpilih = vendorOptions.find((o) => o.id === Number(vendor)) ?? null
+  const vendorNama = vendorTerpilih?.nama || data.nama_vendor_label || '-'
+  const vendorLabel = vendor
+    ? `${vendorNama}${lainnya && vendorTerpilih?.privileges?.length ? ` — ${vendorTerpilih.privileges.join(', ')}` : ''}`
+    : 'Pilih vendor…'
+
+  // Grup mengikuti privilege pertama vendor, urutan grup = kemunculan pertama
+  // pada daftar vendor terurut nama (tanpa hardcode daftar grup).
+  const grupVendor = useMemo(() => {
+    const map = new Map<string, typeof vendorOptions>()
+    for (const o of vendorOptions) {
+      const grup = o.privileges?.[0] ?? 'LAINNYA'
+      const isi = map.get(grup)
+      if (isi) isi.push(o)
+      else map.set(grup, [o])
+    }
+    return [...map.entries()]
+  }, [vendorOptions])
 
   async function simpan() {
     if (!editable || hargaKosong) return
@@ -258,33 +258,88 @@ export default function PoDokumen({
                 <span className="text-neutral-600">Nama Vendor</span>
                 <span className="text-neutral-600">:</span>
                 <span className="min-w-0 font-medium">
-                  {editable ? (
+                  {!editable ? (
+                    <span>{vendorLabel}</span>
+                  ) : lainnya ? (
+                    <div className="relative">
+                      <button
+                        type="button"
+                        onClick={() => setVendorBuka((b) => !b)}
+                        aria-haspopup="listbox"
+                        aria-expanded={vendorBuka}
+                        aria-label="Nama vendor"
+                        className="no-print flex w-full items-center justify-between gap-2 border-b border-dotted border-neutral-500 bg-transparent px-1 py-0.5 text-left font-medium focus:outline-none"
+                      >
+                        <span className="truncate">{vendorLabel}</span>
+                        <ChevronDown className="size-3.5 shrink-0 text-neutral-500" aria-hidden />
+                      </button>
+                      <span className="hidden print:inline">{vendorLabel}</span>
+                      {vendorBuka && (
+                        <>
+                          <div
+                            className="no-print fixed inset-0 z-10"
+                            aria-hidden
+                            onClick={() => setVendorBuka(false)}
+                          />
+                          <div
+                            role="listbox"
+                            aria-label="Daftar vendor"
+                            className="no-print absolute top-full left-0 z-20 mt-1 max-h-72 w-full min-w-56 overflow-y-auto rounded-lg border bg-white p-1 shadow-lg"
+                          >
+                            <button
+                              type="button"
+                              role="option"
+                              aria-selected={!vendor}
+                              onClick={() => {
+                                setVendor('')
+                                setVendorBuka(false)
+                              }}
+                              className="block w-full rounded px-3 py-1.5 text-left text-[12px] text-neutral-500 hover:bg-neutral-100"
+                            >
+                              Pilih vendor...
+                            </button>
+                            {grupVendor.map(([grup, list]) => (
+                              <div key={grup}>
+                                <div className="mt-1 bg-neutral-100 px-3 py-1 text-[11px] font-bold tracking-wide text-black uppercase">
+                                  {grup}
+                                </div>
+                                {list.map((o) => (
+                                  <button
+                                    key={o.id}
+                                    type="button"
+                                    role="option"
+                                    aria-selected={Number(vendor) === o.id}
+                                    onClick={() => {
+                                      setVendor(String(o.id))
+                                      setVendorBuka(false)
+                                    }}
+                                    className={`block w-full rounded px-3 py-1.5 text-left text-[12px] hover:bg-neutral-100 ${
+                                      Number(vendor) === o.id ? 'bg-neutral-50 font-semibold' : ''
+                                    }`}
+                                  >
+                                    {o.nama}
+                                  </button>
+                                ))}
+                              </div>
+                            ))}
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  ) : (
                     <select
                       value={vendor}
                       onChange={(e) => setVendor(e.target.value)}
                       aria-label="Nama vendor"
                       className="w-full border-b border-dotted border-neutral-500 bg-transparent px-1 py-0.5 font-medium focus:outline-none"
                     >
-                      <option value="">Pilih vendor{lainnya ? '' : ` ${LABEL[jenis].toLowerCase()}`}…</option>
-                      {vendorOptionsTampil.map((o) => (
+                      <option value="">Pilih vendor {LABEL[jenis].toLowerCase()}…</option>
+                      {vendorOptions.map((o) => (
                         <option key={o.id} value={o.id}>
                           {o.nama}
-                          {lainnya && o.privileges?.length
-                            ? ` — ${o.privileges.join(', ')}`
-                            : ''}
                         </option>
                       ))}
-                      {vendor && !vendorCocokTerpilih && (
-                        <option value={vendor}>{vendorNama} (tidak cocok dengan item)</option>
-                      )}
                     </select>
-                  ) : (
-                    vendorNama
-                  )}
-                  {editable && vendor && !vendorCocokTerpilih && (
-                    <p className="mt-0.5 text-[11px] text-amber-700">
-                      Vendor tidak cocok dengan item yang dicentang.
-                    </p>
                   )}
                 </span>
               </div>
@@ -331,39 +386,38 @@ export default function PoDokumen({
               <div className="space-y-1.5">
                 {items.map((it) => {
                   const kunci = it.id_baris ?? ''
-                  const tidakCocokVendor = !!it.tidak_cocok_vendor
                   const sudahDiVendor = !!it.terkunci_vendor
-                  // Item milik PO vendor lain tetap bisa dicentang untuk dipindahkan.
-                  const terkunci = tidakCocokVendor && !pilih[kunci]
                   return (
-                    <label
-                      key={kunci}
-                      className={`flex flex-wrap items-center gap-2 text-[12px] ${terkunci ? 'opacity-60' : ''}`}
-                    >
+                    <label key={kunci} className="flex flex-wrap items-center gap-2 text-[12px]">
                       <input
                         type="checkbox"
                         checked={!!pilih[kunci]}
-                        disabled={terkunci}
                         onChange={(e) =>
                           setPilih((p) => ({ ...p, [kunci]: e.target.checked }))
                         }
                       />
                       <span className="font-medium">{it.item}</span>
-                      <span className="text-neutral-500">{it.qty}x</span>
+                      <span className="text-neutral-500">
+                        {it.qty} {satuanQty(it.item)}
+                      </span>
                       <span className="tabular-nums">
-                        {Number(it.harga) > 0 ? fmtRp(it.harga) : '-'}
+                        {Number(it.harga) > 0
+                          ? `${fmtRp(it.harga)}${satuanQty(it.item) === 'km' ? '/km' : ''}`
+                          : '-'}
                       </span>
                       {sudahDiVendor && (
                         <span className="text-amber-700">· sudah di PO {it.terkunci_vendor}</span>
-                      )}
-                      {tidakCocokVendor && !it.terkunci_vendor && (
-                        <span className="text-amber-700">Butuh privilege {it.po_privilege}</span>
                       )}
                     </label>
                   )
                 })}
                 {!items.length && (
                   <p className="text-[12px] text-neutral-500">Belum ada item untuk PO Lainnya.</p>
+                )}
+                {items.some((it) => satuanQty(it.item) === 'km') && (
+                  <p className="mt-1 text-[11px] text-neutral-500">
+                    Qty ongkir dalam km (kelebihan di atas batas gratis).
+                  </p>
                 )}
               </div>
             </div>
@@ -431,8 +485,14 @@ export default function PoDokumen({
                       ) : (
                         '-'
                       )}
+                      {satuanQty(it.item) === 'km' && (
+                        <span className="ml-1 text-neutral-500">/km</span>
+                      )}
                     </td>
-                    <td className="border border-neutral-300 px-2 py-1.5 text-right tabular-nums">{it.qty}</td>
+                    <td className="border border-neutral-300 px-2 py-1.5 text-right tabular-nums">
+                      {it.qty}
+                      {satuanQty(it.item) === 'km' ? ' km' : ''}
+                    </td>
                     <td className="border border-neutral-300 px-2 py-1.5 text-right whitespace-nowrap tabular-nums">
                       {fmtRp(Number(it.harga) * Number(it.qty))}
                     </td>

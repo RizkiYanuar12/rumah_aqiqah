@@ -17,7 +17,6 @@ export type PoItem = {
   dipilih?: boolean
   terkunci_vendor?: string | null
   po_privilege?: string | null
-  tidak_cocok_vendor?: boolean
 }
 
 export const KONFIG_PO: Record<JenisPo, {

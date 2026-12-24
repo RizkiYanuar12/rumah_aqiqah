@@ -105,6 +105,7 @@ export type OrderRow = {
   tanggal_transaksi: string | null
   created_at: string
   closer_id: string
+  closer_nama?: string | null
   stok_dilepas_at?: string | null
   stok_rilis_error?: string | null
   closing: OrderClosing
@@ -1489,7 +1490,7 @@ export default function DaftarOrders({
           order={surat}
           tagihan={tagihan[surat.id_pesanan]}
           anak={anak[surat.closing?.id ?? ''] ?? []}
-          closerNama={namaCloser[surat.closer_id] ?? null}
+          closerNama={surat.closer_nama ?? namaCloser[surat.closer_id] ?? null}
           onClose={() => setSuratId(null)}
         />
       )}

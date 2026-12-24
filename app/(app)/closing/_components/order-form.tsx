@@ -100,6 +100,7 @@ const FIELD_TARGET: Record<string, string> = {
   jenis_customer: 'jenisCustomer',
   sumber: 'sumberInformasi',
   kemitraan: 'kemitraan',
+  closer: 'closer',
   email: 'email',
   paket: 'step-paket',
   daging: 'step-olahan',

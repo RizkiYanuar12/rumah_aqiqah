@@ -1,7 +1,8 @@
 'use client'
 
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
+import { Check, ChevronDown, Search } from 'lucide-react'
 import { Card, CardContent, CardHeader } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -26,6 +27,7 @@ import { clearDraft, useDraftState } from '@/hooks/use-draft'
 const DRAFT = 'closing:v1'
 
 export type CabangOpt = { id_lokasi: string; nama: string }
+export type CloserOpt = { id: string; peran: string; nama: string; email: string; kantorNama: string }
 
 export default function FormClosingBaru({
   paket,
@@ -38,6 +40,7 @@ export default function FormClosingBaru({
   hppPrice,
   sumberInformasi,
   kemitraan,
+  closerOptions,
   cabang,
   lokasiAktif,
   bebasPilih,
@@ -53,6 +56,7 @@ export default function FormClosingBaru({
   hppPrice: HppPriceView[]
   sumberInformasi: SumberInformasiOpt[]
   kemitraan: KemitraanOpt[]
+  closerOptions: CloserOpt[]
   cabang: CabangOpt[]
   lokasiAktif?: string
   bebasPilih: boolean
@@ -67,6 +71,12 @@ export default function FormClosingBaru({
   const [jenisCustomer, setJenisCustomer] = useDraftState<string>(`${DRAFT}:jenisCustomer`, JENIS_CUSTOMER[0])
   const [sumberInformasiId, setSumberInformasiId] = useDraftState(`${DRAFT}:sumberInformasiId`, '')
   const [kemitraanId, setKemitraanId] = useDraftState(`${DRAFT}:kemitraanId`, '')
+  const [closerId, setCloserId] = useDraftState(`${DRAFT}:closerId`, '')
+  const [closerCari, setCloserCari] = useState('')
+  const [closerTerbuka, setCloserTerbuka] = useState(false)
+  const [closerAktifIndex, setCloserAktifIndex] = useState(0)
+  const closerPickerRef = useRef<HTMLDivElement>(null)
+  const closerSearchRef = useRef<HTMLInputElement>(null)
   const [anak, setAnak] = useDraftState<AnakInput[]>(`${DRAFT}:anak`, [anakKosong()])
   // Pesan validasi per kolom (kunci = nama field).
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({})
@@ -105,12 +115,74 @@ export default function FormClosingBaru({
   const sumberDipilih = sumberInformasi.find((s) => s.id === sumberInformasiId)
   const kemitraanTersedia = kemitraan.filter((k) => k.id_sumber_informasi === sumberInformasiId)
   const kemitraanDipilih = kemitraanTersedia.find((k) => k.id === kemitraanId)
+  const closerDipilih = closerOptions.find((a) => a.id === closerId)
+  const queryCloser = closerCari.trim().toLocaleLowerCase('id-ID')
+  const closerTerfilter = queryCloser
+    ? closerOptions.filter((a) => `${a.nama} ${a.peran}`.toLocaleLowerCase('id-ID').includes(queryCloser))
+    : closerOptions
+  const namaCloserCounts = new Map<string, number>()
+  for (const a of closerOptions) {
+    const key = a.nama.trim().toLowerCase()
+    namaCloserCounts.set(key, (namaCloserCounts.get(key) ?? 0) + 1)
+  }
+  const labelCloser = (a: CloserOpt) =>
+    (namaCloserCounts.get(a.nama.trim().toLowerCase()) ?? 0) > 1 ? `${a.nama} (${a.email})` : a.nama
+  const closerAktifIndexAman = closerTerfilter.length
+    ? Math.min(closerAktifIndex, closerTerfilter.length - 1)
+    : -1
+
+  useEffect(() => {
+    if (!closerTerbuka) return
+
+    closerSearchRef.current?.focus()
+    function tutupDiLuar(event: PointerEvent) {
+      if (!closerPickerRef.current?.contains(event.target as Node)) {
+        setCloserTerbuka(false)
+        setCloserCari('')
+        setCloserAktifIndex(0)
+      }
+    }
+
+    document.addEventListener('pointerdown', tutupDiLuar)
+    return () => document.removeEventListener('pointerdown', tutupDiLuar)
+  }, [closerTerbuka])
+
+  function tutupPilihanCloser() {
+    setCloserTerbuka(false)
+    setCloserCari('')
+    setCloserAktifIndex(0)
+  }
+
+  function pilihCloser(a: CloserOpt) {
+    setCloserId(a.id)
+    clearErr('closer')
+    tutupPilihanCloser()
+  }
+
+  function navigasiCloser(e: React.KeyboardEvent<HTMLInputElement>) {
+    if (e.key === 'ArrowDown' && closerTerfilter.length) {
+      e.preventDefault()
+      setCloserAktifIndex((index) => Math.min(index + 1, closerTerfilter.length - 1))
+    } else if (e.key === 'ArrowUp' && closerTerfilter.length) {
+      e.preventDefault()
+      setCloserAktifIndex((index) => Math.max(index - 1, 0))
+    } else if (e.key === 'Enter' && closerAktifIndexAman >= 0) {
+      e.preventDefault()
+      pilihCloser(closerTerfilter[closerAktifIndexAman])
+    } else if (e.key === 'Escape') {
+      e.preventDefault()
+      tutupPilihanCloser()
+    } else if (e.key === 'Tab') {
+      tutupPilihanCloser()
+    }
+  }
   const anakLengkap = anak.length > 0 && Object.keys(anakFieldErrors(anak)).length === 0
   const customerComplete = Boolean(
     nama.trim() &&
       isNoHpValid(noHp.trim()) &&
       alamat.trim() &&
       lokasiAktif &&
+      closerId &&
       (JENIS_CUSTOMER as readonly string[]).includes(jenisCustomer) &&
       sumberInformasiId &&
       (!kemitraanTersedia.length || kemitraanId) &&
@@ -166,6 +238,10 @@ export default function FormClosingBaru({
           <div>
             <dt className="text-muted-foreground">Jenis</dt>
             <dd>{jenisCustomer}</dd>
+          </div>
+          <div>
+            <dt className="text-muted-foreground">Closer</dt>
+            <dd>{closerDipilih ? `${labelCloser(closerDipilih)} · ${closerDipilih.peran} · ${closerDipilih.kantorNama}` : '-'}</dd>
           </div>
           <div>
             <dt className="text-muted-foreground">Sumber</dt>
@@ -389,6 +465,97 @@ export default function FormClosingBaru({
                 )}
               </div>
             </section>
+
+            <section className="space-y-3 border-t border-maroon/10 pt-5">
+              <h3 className="text-xs font-semibold tracking-wide text-maroon/70">Atribusi Closing</h3>
+              <div className="grid gap-1.5 sm:max-w-xl">
+                <Label htmlFor="closer">
+                  <span className="text-brand">Nama Closer *</span>
+                </Label>
+                <div ref={closerPickerRef} className="relative">
+                  <button
+                    id="closer"
+                    type="button"
+                    role="combobox"
+                    aria-haspopup="listbox"
+                    aria-expanded={closerTerbuka}
+                    aria-controls="daftar-closer"
+                    aria-required="true"
+                    aria-invalid={!!fieldErrors.closer}
+                    aria-describedby={fieldErrors.closer ? 'err-closer' : undefined}
+                    disabled={!closerOptions.length}
+                    onClick={() => {
+                      if (closerTerbuka) {
+                        tutupPilihanCloser()
+                        return
+                      }
+                      setCloserCari('')
+                      setCloserAktifIndex(0)
+                      setCloserTerbuka(true)
+                    }}
+                    className="flex h-11 w-full items-center justify-between gap-3 rounded-lg border border-input bg-transparent px-3 text-left text-[15px] outline-none transition focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-emas disabled:cursor-not-allowed disabled:opacity-60 aria-invalid:border-destructive aria-invalid:ring-2 aria-invalid:ring-destructive/20"
+                  >
+                    <span className={closerDipilih ? 'truncate text-foreground' : 'truncate text-muted-foreground'}>
+                      {closerDipilih
+                        ? `${labelCloser(closerDipilih)} · ${closerDipilih.peran} · ${closerDipilih.kantorNama}`
+                        : 'Pilih closer'}
+                    </span>
+                    <ChevronDown aria-hidden className={`size-4 shrink-0 text-muted-foreground transition-transform ${closerTerbuka ? 'rotate-180' : ''}`} />
+                  </button>
+
+                  {closerTerbuka && (
+                    <div className="absolute z-30 mt-1 w-full overflow-hidden rounded-xl border border-border bg-background shadow-xl">
+                      <div className="relative border-b border-border">
+                        <Search aria-hidden className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
+                        <input
+                          ref={closerSearchRef}
+                          type="search"
+                          value={closerCari}
+                          onChange={(e) => {
+                            setCloserCari(e.target.value)
+                            setCloserAktifIndex(0)
+                          }}
+                          onKeyDown={navigasiCloser}
+                          placeholder="Cari nama atau role closer"
+                          aria-label="Cari closer berdasarkan nama atau role"
+                          aria-controls="daftar-closer"
+                          aria-activedescendant={closerAktifIndexAman >= 0 ? `opsi-closer-${closerAktifIndexAman}` : undefined}
+                          className="h-11 w-full border-0 bg-transparent pr-3 pl-9 text-[15px] outline-none placeholder:text-muted-foreground focus:ring-0"
+                        />
+                      </div>
+
+                      <div id="daftar-closer" role="listbox" aria-label="Pilihan closer" className="max-h-64 overflow-y-auto py-1">
+                        {closerTerfilter.length ? closerTerfilter.map((a, index) => (
+                          <button
+                            id={`opsi-closer-${index}`}
+                            key={a.id}
+                            type="button"
+                            role="option"
+                            aria-selected={closerId === a.id}
+                            onMouseEnter={() => setCloserAktifIndex(index)}
+                            onClick={() => pilihCloser(a)}
+                            className={`flex min-h-10 w-full items-center justify-between gap-3 px-3 py-2 text-left text-[15px] ${
+                              index === closerAktifIndexAman ? 'bg-brand/10 text-foreground' : 'hover:bg-muted'
+                            }`}
+                          >
+                            <span className="min-w-0 truncate">
+                              {labelCloser(a)} <span className="text-muted-foreground">· {a.peran} · {a.kantorNama}</span>
+                            </span>
+                            {closerId === a.id && <Check aria-hidden className="size-4 shrink-0 text-brand" />}
+                          </button>
+                        )) : (
+                          <p className="px-3 py-3 text-sm text-muted-foreground">
+                            Tidak ada closer yang cocok dengan nama atau role itu.
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </div>
+                {fieldErrors.closer && <p id="err-closer" className="text-sm text-red-600">{fieldErrors.closer}</p>}
+                {!closerOptions.length && <p className="text-xs text-red-600">Data closer aktif belum tersedia.</p>}
+              </div>
+            </section>
           </CardContent>
         </Card>
 
@@ -422,6 +589,7 @@ export default function FormClosingBaru({
         if (!nama.trim()) e.nama = 'Nama customer wajib diisi'
         if (!alamat.trim()) e.alamat = 'Alamat wajib diisi'
         if (!lokasiAktif) e.kota = 'Pilih cabang tujuan order'
+        if (!closerId) e.closer = 'Pilih nama closer'
         if (!noHp.trim()) e.no_hp = 'No HP wajib diisi'
         else if (!isNoHpValid(noHp.trim())) e.no_hp = 'No HP diawali 08 dan minimal 10 angka'
         if (!email.trim()) e.email = 'Email wajib diisi'
@@ -450,6 +618,7 @@ export default function FormClosingBaru({
             jenis_customer: jenisCustomer,
             id_sumber_informasi: sumberInformasiId,
             sumber_kemitraan: kemitraanId || null,
+            closer_master_id: closerId,
             anak: anak.map((a) => ({
               nama_anak: a.nama_anak.trim(),
               tanggal_lahir: a.tanggal_lahir,

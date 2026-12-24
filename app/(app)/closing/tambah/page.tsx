@@ -42,7 +42,7 @@ export default async function TambahClosingPage({
       ? idLokasi
       : undefined
 
-  const [{ data: paket }, { data: olahan }, grupResep, addonsMaster, sumberInformasi, kemitraan, hpp, alternatif, komponenMaster, gridHarga, hppPrice] =
+  const [{ data: paket }, { data: olahan }, grupResep, addonsMaster, sumberInformasi, kemitraan, hpp, alternatif, komponenMaster, gridHarga, hppPrice, { data: agen }] =
     await Promise.all([
       admin
         .from('paket')
@@ -64,7 +64,17 @@ export default async function TambahClosingPage({
       listHppKomponen(admin),
       listHargaJualGrid(admin, lokasiEfektif),
       listHppPrice(admin, lokasiEfektif),
+      admin.from('agent').select('id,nama,email,privileges,kantor,lokasi(nama)').eq('is_active', true).order('nama'),
     ])
+  const closerOptions = (agen ?? [])
+    .filter((a) => a.kantor === lokasiEfektif || (!a.kantor && String(a.privileges).toUpperCase() === 'SEO'))
+    .map((a) => ({
+      id: String(a.id),
+      peran: String(a.privileges),
+      nama: String(a.nama),
+      email: String(a.email ?? ''),
+      kantorNama: String((Array.isArray(a.lokasi) ? a.lokasi[0] : a.lokasi)?.nama ?? (String(a.privileges).toUpperCase() === 'SEO' ? 'Lintas cabang' : '')),
+    }))
   const paketRows = paket ?? []
   const hargaMap = lokasiEfektif
     ? await mapHargaPaket(admin, lokasiEfektif, paketRows.map((p) => p.id))
@@ -103,6 +113,7 @@ export default async function TambahClosingPage({
       hppPrice={hppPrice}
       sumberInformasi={sumberInformasi}
       kemitraan={kemitraan}
+      closerOptions={closerOptions}
       cabang={daftarCabang}
       lokasiAktif={lokasiEfektif}
       bebasPilih={bebasPilih}

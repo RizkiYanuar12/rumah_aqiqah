@@ -25,7 +25,7 @@ const ROLE_LABEL: Record<string, { code: string; label: string; desc: string }> 
 const NAV_GROUPS: { label: string; hrefs: string[] }[] = [
     { label: 'Penjualan', hrefs: ['/laporan-penjualan', '/laporan-penjualan/detail'] },
     { label: 'Transaksi & Order', hrefs: ['/closing', '/orders'] },
-    { label: 'Pengadaan & Dapur', hrefs: ['/orders/po', '/resep', '/resep/harga-jual', '/resep/addon'] },
+    { label: 'Pengadaan & Dapur', hrefs: ['/orders/po', '/resep', '/resep/harga-jual', '/resep/addon', '/resep/vendor'] },
     { label: 'Logistik & Stok', hrefs: ['/inventory/cabang', '/inventory/pergerakan', '/inventory/history'] },
     { label: 'Keuangan', hrefs: ['/keuangan/pengeluaran'] }
 ]
@@ -57,6 +57,7 @@ const DESKRIPSI: Record<string, string> = {
     '/resep': 'Paket & komposisi HPP',
     '/resep/harga-jual': 'Harga jual komponen',
     '/resep/addon': 'Katalog add-on & upgrade',
+    '/resep/vendor': 'Kelola vendor & privilege PO',
     '/inventory/dashboard': 'Ringkasan stok',
     '/inventory/cabang': 'Kelola stok cabang dan ajukan restok',
     '/inventory/pergerakan': 'Riwayat pergerakan barang',

@@ -22,6 +22,8 @@ export async function createOrderFromDetail(admin: SupabaseClient, input: OrderD
     closing_id: input.closing_id,
     paket_id: paketMaster.id,
     closer_id: input.userId,
+    closer_master_id: input.closerMasterId,
+    closer_nama: input.closerNama,
     perusahaan: 'ANA',
     varian: 'aqiqah',
     tanggal_transaksi: tgl,

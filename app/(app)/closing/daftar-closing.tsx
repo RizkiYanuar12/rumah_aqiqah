@@ -38,6 +38,7 @@ export type Order = {
   waktu_tiba: string | null
   tanggal_transaksi: string | null
   created_at: string
+  closer_nama?: string | null
   order_lines: OrderLine[]
 }
 
@@ -86,6 +87,8 @@ const closingTotal = (l: Closing) =>
     .reduce((s, o) => s + (Number(o.harga_final) || 0), 0)
 
 const closingEmail = (l: Closing) => l.email_customer ?? l.email ?? null
+const closingCloser = (l: Closing, names: Record<string, string>) =>
+  l.orders?.find((o) => o.closer_nama)?.closer_nama ?? names[l.created_by] ?? l.created_by.slice(0, 8)
 
 const initials = (nama: string) =>
   nama
@@ -187,7 +190,7 @@ export default function DaftarClosing({
           : aktif.filter((l) => statusClosing(l.orders) === filter)
     if (q) {
       r = r.filter((l) =>
-        [l.id, l.nama_customer, l.no_hp, l.email_customer ?? '', l.jenis_customer ?? '', l.sic_mappings?.sumber_informasi ?? '', l.kemitraan?.nama ?? '', namaSEO[l.created_by] ?? '']
+        [l.id, l.nama_customer, l.no_hp, l.email_customer ?? '', l.jenis_customer ?? '', l.sic_mappings?.sumber_informasi ?? '', l.kemitraan?.nama ?? '', closingCloser(l, namaSEO)]
           .join(' ')
           .toLowerCase()
           .includes(q),
@@ -333,14 +336,14 @@ export default function DaftarClosing({
                 role="tab"
                 aria-selected={active}
                 onClick={() => setFilter(t.key)}
-                className={`inline-flex h-10 shrink-0 items-center gap-1.5 rounded-full px-3.5 text-[14px] whitespace-nowrap transition-colors focus-visible:ring-2 focus-visible:ring-emas focus-visible:outline-none ${
+                className={`inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-full border px-3 text-sm tabular-nums whitespace-nowrap transition-colors focus-visible:ring-2 focus-visible:ring-emas focus-visible:outline-none ${
                   active
-                    ? 'bg-maroon font-semibold text-white shadow-sm'
-                    : 'font-medium text-muted-foreground hover:bg-maroon/5 hover:text-maroon'
+                    ? 'border-brand bg-brand font-semibold text-white'
+                    : 'border-input text-muted-foreground hover:bg-muted'
                 }`}
               >
                 {t.label}
-                <span className={`text-[12px] tabular-nums ${active ? 'text-white/75' : 'text-muted-foreground/70'}`}>
+                <span className={active ? 'opacity-80' : 'text-muted-foreground'}>
                   {t.n}
                 </span>
               </button>
@@ -418,8 +421,8 @@ export default function DaftarClosing({
                     {sb}
                   </span>
                 </td>
-                <td className="max-w-40 truncate px-4 py-3 text-muted-foreground" title={namaSEO[l.created_by] ?? ''}>
-                  {namaSEO[l.created_by] ?? l.created_by.slice(0, 8)}
+                <td className="max-w-40 truncate px-4 py-3 text-muted-foreground" title={closingCloser(l, namaSEO)}>
+                  {closingCloser(l, namaSEO)}
                 </td>
                 <td className="px-4 py-3 whitespace-nowrap text-muted-foreground">
                   {l.sic_mappings?.sumber_informasi ?? '—'}

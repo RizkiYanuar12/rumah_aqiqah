@@ -303,3 +303,25 @@ Prasyarat: login CSO/BM cabang BDG-RAYA; siapkan satu pesanan belum dibayar, sat
 2. Bagian 6 (tanggal biaya PO, bukti biaya ikut terhapus, pesanan batal).
 3. Bagian 2-F nomor 26–28 (hapus pesanan berbayar/VA).
 4. Bagian 3-A nomor 1–5, 3-B nomor 10–12, 3-C nomor 14–17.
+
+---
+
+# UAT closer pilihan dari Staff dan Agen (24 Des 2026)
+
+Status: **belum dijalankan**. Jalankan `migrasi_agent_closer.sql` sebelum deploy kode.
+
+1. [ ] Form `/closing/tambah` menampilkan seluruh closer non-vendor aktif dari master `agent`, sesuai cabang order.
+2. [ ] Nama closer wajib dipilih; nama duplikat dibedakan dengan email.
+3. [ ] Pilih closer dari CSV lalu simpan closing; surat order dan kolom Closer di daftar Closing menampilkan nama pilihan, bukan nama pembuat login.
+4. [ ] Pilih Agen, Mitra, Branch Head, atau Operational Officer lalu simpan; `orders.closer_master_id` dan `orders.closer_nama` sesuai pilihan.
+5. [ ] `Branch Head` dan `Operational Officer` ditampilkan sebagai privilege persis dari CSV, tanpa dipetakan ke BM/CSO.
+6. [ ] `orders.closer_id` tetap menyimpan user login pembuat; filter SEO dan endpoint otorisasi order tetap mengikuti user login.
+7. [ ] API menolak closer kosong, ID tidak valid, closer nonaktif, privilege Vendor, dan closer yang hanya terdaftar untuk cabang lain.
+8. [ ] Order lama tanpa snapshot tetap menampilkan nama closer lama sebagai fallback.
+9. [ ] Migrasi mengisi 70 baris non-vendor dari CSV; tidak membuat baris untuk privilege Vendor dan tidak membuat duplikat saat dijalankan ulang.
+10. [ ] Tabel `agent` tidak menyimpan `auth_user_id` dan tidak mengimpor user dari Auth.
+11. [ ] Kolom `agent.kantor` berisi `lokasi.id_lokasi` valid; nama kantor di UI diambil dari relasi `lokasi`, bukan teks CSV.
+
+## Prioritas bila waktu terbatas
+
+1, 3-8.

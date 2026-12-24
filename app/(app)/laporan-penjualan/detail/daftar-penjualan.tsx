@@ -19,7 +19,10 @@ import { useLokasiParam } from '@/lib/use-lokasi-param'
 const filterCls =
   'h-9 rounded-lg border border-input bg-transparent px-3 text-sm focus-visible:ring-2 focus-visible:ring-emas focus-visible:outline-none'
 
-// ponytail: filter + pagination di client atas seluruh baris view; pindah ke server-side saat volume besar.
+// ponytail: filter + pagination di client atas seluruh baris view (20/halaman).
+//   ceiling: ≤ 2.000 baris view per query.
+//   upgrade: bila count(baris view) > 2.000 atau p95 render tabel > 2 detik
+//            → pindah filter + pagination ke server (LIMIT/OFFSET di SQL/RPC).
 const perHalaman = 20
 
 export default function DaftarPenjualan({

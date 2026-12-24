@@ -42,8 +42,11 @@ export async function POST(req: Request) {
     if (body.items.length > 100) {
       return NextResponse.json({ error: 'Maksimal 100 baris per faktur' }, { status: 400 })
     }
-    // ponytail: per baris, bukan satu transaksi — kegagalan tengah batch tidak
-    // membatalkan baris sebelumnya. Bungkus RPC dalam satu transaksi bila perlu.
+    // ponytail: barang_masuk per baris, bukan satu transaksi; kegagalan tengah
+    //   batch tidak membatalkan baris sebelumnya.
+    //   ceiling: ≤ 100 baris/faktur (guard di atas), toleransi partial-commit.
+    //   upgrade: bila sukses.length > 0 && gagal.length > 0 terjadi ≥1×/30 hari
+    //            → bungkus loop dalam satu RPC transaksi.
     const sukses: { nama: string; sku: string; baru: boolean }[] = []
     const gagal: { baris: number; nama: string; error: string }[] = []
     for (const [i, it] of body.items.entries()) {

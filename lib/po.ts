@@ -73,8 +73,9 @@ export const tanggalWib = (iso?: string | null): string | null =>
 
 const toPoData = (r: Record<string, unknown>): PoData => ({
   no_po: (r.no_po as string | null) ?? null,
-  nama_vendor: r.nama_vendor == null ? null : Number(r.nama_vendor),
-  nama_vendor_label: (r.nama_vendor_label as string | undefined) ?? undefined,
+  nama_vendor: r.id_vendor == null ? null : Number(r.id_vendor),
+  nama_vendor_label:
+    (r.nama_vendor_label as string | undefined) ?? (r.nama_vendor as string | undefined) ?? undefined,
   tgl_eksekusi: (r.tgl_eksekusi as string | null) ?? null,
   kota: (r.kota as string | null) ?? null,
   items: Array.isArray(r.items) ? (r.items as PoItem[]) : [],
@@ -92,15 +93,20 @@ async function petaVendor(admin: SupabaseClient, jenis: JenisPo): Promise<Map<nu
   )
 }
 
-async function namaVendor(admin: SupabaseClient, jenis: JenisPo, id: number | null): Promise<string> {
-  if (id == null) return ''
+async function namaVendor(
+  admin: SupabaseClient,
+  jenis: JenisPo,
+  id: number | null,
+  snapshot?: string | null,
+): Promise<string> {
+  if (id == null) return snapshot ?? ''
   const { data } = await admin
     .from(KONFIG_PO[jenis].tabelVendor)
     .select('nama')
     .eq('id', id)
     .contains('privileges', [KONFIG_PO[jenis].privilege])
     .maybeSingle()
-  return (data as { nama?: string | null } | null)?.nama ?? ''
+  return (data as { nama?: string | null } | null)?.nama ?? snapshot ?? ''
 }
 
 async function bacaOrderPo(admin: SupabaseClient, orderId: number): Promise<OrderPo | null> {
@@ -331,7 +337,8 @@ export async function simpanPo(
       {
         id_pesanan: orderId,
         no_po: p.po?.no_po ?? nomorPo(tgl, orderId, jenis),
-        nama_vendor: idVendor,
+        id_vendor: idVendor,
+        nama_vendor: labelVendor,
         tgl_eksekusi: tgl,
         kota: p.preview.kota,
         items,
@@ -368,7 +375,12 @@ export async function ubahStatusPo(
   const cfg = KONFIG_PO[jenis]
   const { data: po } = await admin.from(cfg.tabel).select('*').eq('id_pesanan', orderId).maybeSingle()
   if (!po) return { error: 'PO belum dibuat', code: 404 }
-  const labelVendor = await namaVendor(admin, jenis, Number(po.nama_vendor))
+  const labelVendor = await namaVendor(
+    admin,
+    jenis,
+    Number(po.id_vendor ?? 0) || null,
+    po.nama_vendor as string | null,
+  )
 
   if (status === 'PAID') {
     const order = await bacaOrderPo(admin, orderId)
@@ -413,7 +425,7 @@ export async function listPo(jenis: JenisPo, admin: SupabaseClient): Promise<PoR
   const { data } = await admin
     .from(KONFIG_PO[jenis].tabel)
     .select(
-      'id,id_pesanan,no_po,nama_vendor,status,paid_at,tgl_eksekusi,kota,items,created_at,orders!inner(id_lokasi,closing(nama_customer))',
+      'id,id_pesanan,no_po,id_vendor,nama_vendor,status,paid_at,tgl_eksekusi,kota,items,created_at,orders!inner(id_lokasi,closing(nama_customer))',
     )
     .order('created_at', { ascending: false })
 
@@ -421,12 +433,13 @@ export async function listPo(jenis: JenisPo, admin: SupabaseClient): Promise<PoR
   return ((data ?? []) as (Record<string, unknown> & {
     orders?: { closing?: ClosingEmbed } | { closing?: ClosingEmbed }[]
   })[]).map((r) => {
-    const { orders, ...rest } = r
+    const { orders, id_vendor, ...rest } = r
     const order = Array.isArray(orders) ? orders[0] : orders
     return {
-      ...(rest as unknown as Omit<PoRow, 'nama_customer'>),
+      ...(rest as unknown as Omit<PoRow, 'nama_customer' | 'nama_vendor'>),
+      nama_vendor: id_vendor == null ? null : Number(id_vendor),
       nama_customer: namaClosing(order?.closing ?? null),
-      nama_vendor_label: labels.get(Number(r.nama_vendor)) ?? '',
+      nama_vendor_label: labels.get(Number(id_vendor)) ?? String(r.nama_vendor ?? ''),
     }
   })
 }

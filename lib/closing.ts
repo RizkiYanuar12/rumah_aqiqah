@@ -93,7 +93,7 @@ export const ORDER_LINES_SELECT =
   'id_baris,nama_item,kategori,jenis_baris,qty,harga_satuan,order_olahan(nama_olahan,kategori),paket(tipe,anak,porsi,jenis,jumlah_hewan)'
 
 export const CLOSING_ORDERS_SELECT =
-  `id_pesanan,status,tipe_pembayaran,metode_pembayaran,harga_final,qty,jadwal_kirim,waktu_tiba,tanggal_transaksi,created_at,order_lines(${ORDER_LINES_SELECT})`
+  `id_pesanan,status,tipe_pembayaran,metode_pembayaran,harga_final,qty,jadwal_kirim,waktu_tiba,tanggal_transaksi,created_at,closer_nama,order_lines(${ORDER_LINES_SELECT})`
 
 // ada yang jalan → DIPROSES; semua selesai → SELESAI; semua batal → BATAL.
 export function statusClosing(

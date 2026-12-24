@@ -45,6 +45,8 @@ export type RincianIn = {
 
 export type OrderDetailIn = RincianIn & {
   closing_id: number | null
+  closerMasterId: string
+  closerNama: string
   tanggal_transaksi?: string
   waktu_penyembelihan?: string | null
   jadwal_kirim: string

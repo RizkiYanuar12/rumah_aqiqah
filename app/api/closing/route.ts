@@ -53,6 +53,7 @@ export async function POST(req: Request) {
   const idSumber = body?.id_sumber_informasi
   const sumberKemitraan = body?.sumber_kemitraan?.trim?.() || null
   const jenisCustomer = body?.jenis_customer
+  const closerMasterId = typeof body?.closer_master_id === 'string' ? body.closer_master_id.trim() : ''
   const idCabang = typeof body?.id_lokasi_cabang === 'string' ? body.id_lokasi_cabang.trim() : ''
   const order = body?.order ?? null
 
@@ -82,6 +83,10 @@ export async function POST(req: Request) {
 
   if (!(JENIS_CUSTOMER as readonly string[]).includes(jenisCustomer)){
     return NextResponse.json({ error: 'Jenis customer tidak valid'}, {status: 400})
+  }
+
+  if (!closerMasterId) {
+    return NextResponse.json({ error: 'Nama closer wajib dipilih', field: 'closer' }, { status: 400 })
   }
 
   if (!order) {return NextResponse.json({ error: 'Rincian order wajib diisi' }, { status: 400 }) }
@@ -124,7 +129,6 @@ export async function POST(req: Request) {
   }
 
   const admin = createAdminClient()
-
   if (!idCabang) {
     return NextResponse.json({ error: 'Cabang wajib dipilih', field: 'kota' }, { status: 400 })
   }
@@ -138,6 +142,17 @@ export async function POST(req: Request) {
   }
   if (auth.role !== 'seo' && idCabang !== auth.idLokasi) {
     return NextResponse.json({ error: 'Cabang order harus cabang akunmu' }, { status: 403 })
+  }
+
+  const { data: closer } = await admin
+    .from('agent')
+    .select('id,nama,is_active,kantor,privileges')
+    .eq('id', closerMasterId)
+    .eq('is_active', true)
+    .maybeSingle()
+  const closerGlobalSeo = !closer?.kantor && String(closer?.privileges ?? '').toUpperCase() === 'SEO'
+  if (!closer || (closer.kantor !== idCabang && !closerGlobalSeo)) {
+    return NextResponse.json({ error: 'Closer tidak valid atau bukan untuk cabang ini', field: 'closer' }, { status: 400 })
   }
 
   const sumber = await resolveSumberInformasi(admin, idSumber, sumberKemitraan)
@@ -203,6 +218,8 @@ export async function POST(req: Request) {
     jadwal_kirim: jadwalKirim,
     waktu_tiba,
     userId: auth.userId,
+    closerMasterId: String(closer.id),
+    closerNama: String(closer.nama),
     idLokasi: idCabang,
   })
   if (!result.ok) {

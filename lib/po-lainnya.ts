@@ -33,7 +33,8 @@ type OrderInfo = {
 type PoLainnyaRow = {
   id: number
   id_pesanan: number
-  id_vendor: number
+  id_vendor: number | null
+  nama_vendor: string | null
   no_po: string
   status: 'PAID' | 'UNPAID'
   paid_at: string | null
@@ -314,7 +315,7 @@ export async function pratinjauPoLainnya(admin: SupabaseClient, orderId: number,
   const preview: PoData = {
     no_po: vendorRow?.no_po ?? null,
     nama_vendor: idVendor ?? null,
-    nama_vendor_label: idVendor ? (labels.get(idVendor) ?? '') : undefined,
+    nama_vendor_label: idVendor ? (labels.get(idVendor) ?? vendorRow?.nama_vendor ?? '') : undefined,
     tgl_eksekusi: vendorRow?.tgl_eksekusi ?? tglAcuan(order),
     kota: (lokasi as { nama?: string } | null)?.nama ?? null,
     label: vendorRow?.label ?? labelPoLainnya(items.filter((it) => it.dipilih)),
@@ -328,7 +329,10 @@ export async function pratinjauPoLainnya(admin: SupabaseClient, orderId: number,
       nama_customer: order.nama_customer,
     },
     po: vendorRow
-      ? { ...toPoData(vendorRow), nama_vendor_label: labels.get(Number(vendorRow.id_vendor)) ?? '' }
+      ? {
+          ...toPoData(vendorRow),
+          nama_vendor_label: labels.get(Number(vendorRow.id_vendor)) ?? vendorRow.nama_vendor ?? '',
+        }
       : null,
     preview,
   }
@@ -464,6 +468,7 @@ export async function simpanPoLainnya(
   const payload: Record<string, unknown> = {
     id_pesanan: orderId,
     id_vendor: idVendor,
+    nama_vendor: vendorNama,
     no_po: existing?.no_po ?? nomorPoLainnya(tgl, orderId, idVendor),
     tgl_eksekusi: tgl,
     kota,
@@ -505,7 +510,7 @@ export async function ubahStatusPoLainnya(
   const po = data as PoLainnyaRow
 
   const { data: vendor } = await admin.from('vendor').select('nama').eq('id', idVendor).maybeSingle()
-  const vendorNama = String((vendor as { nama?: string | null } | null)?.nama ?? '')
+  const vendorNama = String((vendor as { nama?: string | null } | null)?.nama ?? po.nama_vendor ?? '')
 
   if (status === 'PAID') {
     // Ongkir hewan bukan pengeluaran PO: tolak item lama agar tidak tercatat di expense.
@@ -541,7 +546,7 @@ export async function listPoLainnya(admin: SupabaseClient): Promise<PoRow[]> {
   const { data } = await admin
     .from('po_lainnya')
     .select(
-      'id,id_pesanan,no_po,id_vendor,status,paid_at,tgl_eksekusi,kota,label,items,created_at,orders!inner(id_lokasi,closing(nama_customer))',
+      'id,id_pesanan,no_po,id_vendor,nama_vendor,status,paid_at,tgl_eksekusi,kota,label,items,created_at,orders!inner(id_lokasi,closing(nama_customer))',
     )
     .order('created_at', { ascending: false })
 
@@ -555,7 +560,7 @@ export async function listPoLainnya(admin: SupabaseClient): Promise<PoRow[]> {
       ...(rest as unknown as Omit<PoRow, 'nama_customer' | 'nama_vendor'>),
       nama_vendor: Number(id_vendor),
       nama_customer: namaClosing(order?.closing ?? null),
-      nama_vendor_label: labels.get(Number(id_vendor)) ?? '',
+      nama_vendor_label: labels.get(Number(id_vendor)) ?? r.nama_vendor ?? '',
     } as PoRow
   })
 }

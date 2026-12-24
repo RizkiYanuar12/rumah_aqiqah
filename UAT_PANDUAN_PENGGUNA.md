@@ -46,8 +46,8 @@ Kode cabang aktif saat panduan dibuat: `BDG-RAYA` (Bandung Raya), `BOGOR`, `CIRE
 | Role | Menu utama yang diuji |
 |---|---|
 | SEO | Closing, Pesanan. SEO dapat membuat order untuk cabang aktif yang dipilih. |
-| CSO | Closing, Pesanan, PO, stok cabang/pengajuan, Komposisi Paket, Harga Jual Komponen, Add-on & Upgrade, Data Vendor, Pengeluaran. Akses data dibatasi ke cabang akun. |
-| Branch Manager | Closing, Pesanan, PO, stok cabang/pengajuan, Komposisi Paket, Add-on & Upgrade, Data Vendor, Laporan Penjualan, Pengeluaran. Akses data dibatasi ke cabang akun. |
+| CSO | Closing, Data Closer, Pesanan, PO, stok cabang/pengajuan, Komposisi Paket, Harga Jual Komponen, Add-on & Upgrade, Data Vendor, Pengeluaran. Akses data dibatasi ke cabang akun. |
+| Branch Manager | Closing, Data Closer, Pesanan, PO, stok cabang/pengajuan, Komposisi Paket, Add-on & Upgrade, Data Vendor, Laporan Penjualan, Pengeluaran. Akses data dibatasi ke cabang akun. |
 | Inventory | Dashboard Stok, Stok Pusat, Stok Semua Cabang, Pengajuan/History, Pergerakan Barang. |
 | Finance | Laporan Penjualan, Detail Penjualan, Pengeluaran. |
 | Branch Operation | Laporan Penjualan dan Detail Penjualan sesuai hak yang diberikan. |
@@ -66,7 +66,20 @@ Menu yang tidak tersedia untuk role Anda boleh ditandai **Lewati**. Jika seharus
 
 **Catat jika gagal:** akun salah role, cabang kosong/salah, menu hilang, akses ditolak, atau data dari cabang lain muncul.
 
-## 6. UAT-02 — Membuat Closing dan Pesanan
+## 6. UAT-02 — Kelola Data Closer (CSO/Branch Manager)
+
+1. Buka **Transaksi & Order → Data Closer**.
+2. Pastikan nama cabang di halaman sesuai dengan akun yang dipakai.
+3. Tambah closer uji dengan nama fiktif, pilih peran (Agen, Mitra, Branch Head, atau Operational Officer), dan isi email uji bila perlu.
+4. Simpan, lalu cari berdasarkan nama dan peran. Pastikan closer tampil satu kali.
+5. Ubah nama atau peran, simpan, lalu pastikan data terbaru terlihat.
+6. Nonaktifkan closer uji. Pastikan status berubah dan closer tidak tersedia untuk closing baru.
+7. Aktifkan kembali closer dan pastikan ia tersedia lagi untuk closing.
+8. Hasil yang diharapkan: perubahan berlaku hanya di cabang akun; order terdahulu tetap menampilkan snapshot nama closer.
+
+Jangan menonaktifkan closer produksi untuk pengujian. Gunakan data uji yang baru dibuat.
+
+## 7. UAT-03 — Membuat Closing dan Pesanan
 
 1. Buka **Transaksi & Order → Closing**, lalu pilih **Tambah Closing**.
 2. Isi nama pelanggan uji, nomor telepon uji, jenis pelanggan, alamat, dan kota.

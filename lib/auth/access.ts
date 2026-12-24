@@ -1,14 +1,15 @@
 ﻿export const ROUTE_ACCESS: Record<string, string[]> = {
     seo: ['/closing', '/orders'],
-    cso: ['/closing', '/orders', '/orders/po', '/inventory/cabang', '/inventory/pergerakan', '/inventory/history', '/resep', '/resep/harga-jual', '/resep/addon', '/resep/vendor', '/keuangan/pengeluaran'],
+    cso: ['/closing', '/closing/closer', '/orders', '/orders/po', '/inventory/cabang', '/inventory/pergerakan', '/inventory/history', '/resep', '/resep/harga-jual', '/resep/addon', '/resep/vendor', '/keuangan/pengeluaran'],
     inventory: ['/inventory/dashboard', '/inventory/pusat','/inventory/stock-cabang', '/inventory/history', '/inventory/pergerakan'],
-    branch_manager: ['/closing', '/orders', '/orders/po', '/inventory/cabang', '/inventory/pergerakan', '/inventory/history', '/resep', '/resep/addon', '/resep/vendor', '/laporan-penjualan', '/laporan-penjualan/detail', '/keuangan/pengeluaran'],
+    branch_manager: ['/closing', '/closing/closer', '/orders', '/orders/po', '/inventory/cabang', '/inventory/pergerakan', '/inventory/history', '/resep', '/resep/addon', '/resep/vendor', '/laporan-penjualan', '/laporan-penjualan/detail', '/keuangan/pengeluaran'],
     branch_operation: ['/laporan-penjualan', '/laporan-penjualan/detail'],
     finance: ['/laporan-penjualan', '/laporan-penjualan/detail', '/keuangan/pengeluaran'],
 }
 
 export const ROUTE_LABELS: Record <string, string> = {
     '/closing': 'Closing',
+    '/closing/closer': 'Data Closer',
     '/orders': 'Pesanan',
     '/orders/po': 'Purchase Order',
     '/inventory/dashboard': 'Dashboard',

@@ -24,7 +24,7 @@ const ROLE_LABEL: Record<string, { code: string; label: string; desc: string }> 
 // Grup menu topbar; urutan href juga jadi urutan item di dropdown.
 const NAV_GROUPS: { label: string; hrefs: string[] }[] = [
     { label: 'Penjualan', hrefs: ['/laporan-penjualan', '/laporan-penjualan/detail'] },
-    { label: 'Transaksi & Order', hrefs: ['/closing', '/orders'] },
+    { label: 'Transaksi & Order', hrefs: ['/closing', '/closing/closer', '/orders'] },
     { label: 'Pengadaan & Dapur', hrefs: ['/orders/po', '/resep', '/resep/harga-jual', '/resep/addon', '/resep/vendor'] },
     { label: 'Logistik & Stok', hrefs: ['/inventory/cabang', '/inventory/pergerakan', '/inventory/history'] },
     { label: 'Keuangan', hrefs: ['/keuangan/pengeluaran'] }
@@ -52,6 +52,7 @@ const DESKRIPSI: Record<string, string> = {
     '/laporan-penjualan': 'Ringkasan penjualan cabang',
     '/laporan-penjualan/detail': 'Detail Penjualan per COA',
     '/closing': 'Daftar closing siap diteruskan ke CSO',
+    '/closing/closer': 'Kelola closer untuk closing cabang',
     '/orders': 'Monitoring status SPK & invoice',
     '/orders/po': 'Purchase order & pelunasan vendor',
     '/resep': 'Paket & komposisi HPP',

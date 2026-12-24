@@ -270,7 +270,7 @@ export default function FormClosingBaru({
       }
       customerCard={
         <>
-        <Card className="border-maroon/15 shadow-sm">
+        <Card className="overflow-visible border-maroon/15 shadow-sm">
           <CardHeader className="border-b border-maroon/10 pb-3">
             <span className="text-base font-semibold text-maroon">Data customer</span>
           </CardHeader>
